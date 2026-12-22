@@ -16,5 +16,10 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
     /** Thứ tự (createdAt, sku) trùng với quy tắc chọn biến thể mặc định ở order-service. */
     List<ProductVariant> findByProductIdInAndIsActiveTrueOrderByCreatedAtAscSkuAsc(Collection<UUID> productIds);
 
+    /** Kể cả biến thể đã ngừng bán: chỉ dùng cho chủ shop. */
+    List<ProductVariant> findByProductIdInOrderByCreatedAtAscSkuAsc(Collection<UUID> productIds);
+
     Optional<ProductVariant> findBySku(String sku);
+
+    boolean existsBySku(String sku);
 }

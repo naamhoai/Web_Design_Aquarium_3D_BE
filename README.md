@@ -9,7 +9,7 @@ Backend microservices (Spring Boot 3.3 / Java 21) cho sàn thương mại điệ
 | `gateway-service` | 8080 | Cổng vào duy nhất: định tuyến, CORS, giới hạn tần suất, giới hạn kích thước request |
 | `identity-service` | 8081 | Đăng ký / đăng nhập, JWT, refresh token xoay vòng, chống dò mật khẩu |
 | `supplier-service` | 8082 | Nhà cung cấp, kho / showroom, duyệt gian hàng (admin) |
-| `catalog-service` | 8083 | Danh mục, sản phẩm, biến thể (chỉ đọc, công khai) |
+| `catalog-service` | 8083 | Danh mục, sản phẩm, biến thể: xem công khai, shop thêm / sửa / ngừng bán hàng của mình |
 | `aquarium-3d-service` | 8084 | BOM bóc tách 6 tầng, kiểm tra tương thích sinh học, bản vẽ 3D |
 | `inventory-service` | 8085 | Tồn kho đa kho, cách ly kiểm dịch, ghi nhận hao hụt |
 | `order-service` | 8086 | Giỏ hàng, đặt hàng (tách đơn theo nhà cung cấp), xử lý đơn con |

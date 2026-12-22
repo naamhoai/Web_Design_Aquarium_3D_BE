@@ -3,7 +3,9 @@ package com.aquarium.catalog.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -41,9 +43,11 @@ public class ProductVariant {
     @Builder.Default
     private Integer weightGrams = 500;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "dimensions_cm", columnDefinition = "jsonb")
     private String dimensionsCm;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "attributes", columnDefinition = "jsonb")
     private String attributes;
 

@@ -238,6 +238,31 @@ check("D12 admin completes", s == 200, (s, msg(p)))
 s, _, p = call("GET", f"/orders/{order2['id']}", token=cust_token)
 check("D13 master order COMPLETED", s == 200 and p["data"]["status"] == "COMPLETED", p and p["data"].get("status"))
 
+# ---------------------------------------------------------------- D2. SUPPLIER PRODUCTS
+test_sku = f"TEST-{int(time.time())}"
+new_product = {"name": "Smoke test product", "categoryId": 3, "variant": {"sku": test_sku, "name": "Default", "price": 500000}}
+s, _, p = call("GET", "/products/mine")
+check("P1 /products/mine anonymous -> 401 (public GET rule must not open it)", s == 401, s)
+s, _, p = call("POST", "/products", token=cust_token, body=new_product)
+check("P2 customer cannot create product", s == 403, s)
+s, _, p = call("POST", "/products", token=hn_token, body={**new_product, "supplierId": "b0000000-0000-0000-0000-000000000002"})
+my_product = p["data"] if s == 201 else None
+check("P3 product bound to caller's shop, supplierId in body ignored",
+      s == 201 and my_product["supplierId"] == "b0000000-0000-0000-0000-000000000001", (s, msg(p)))
+product_path = f"/products/{my_product['id']}"
+variant_path = f"{product_path}/variants/{my_product['variants'][0]['id']}"
+s, _, p = call("PUT", variant_path, token=hcm_token, body={"name": "x", "price": 1000})
+check("P4 other supplier cannot change price -> 404", s == 404, (s, msg(p)))
+s, _, p = call("PATCH", f"{product_path}/toggle-active?active=false", token=hcm_token)
+check("P5 other supplier cannot stop selling -> 404", s == 404, (s, msg(p)))
+s, _, p = call("POST", "/products", token=hcm_token,
+               body={**new_product, "variant": {**new_product["variant"], "sku": "LED-CHIHIROS-C2"}})
+check("P6 cannot take over another shop's product SKU", s == 409, (s, msg(p)))
+s, _, p = call("PATCH", f"{product_path}/toggle-active?active=false", token=hn_token)
+check("P7 owner stops selling", s == 200 and p["data"]["status"] == "ARCHIVED", (s, msg(p)))
+s, _, p = call("GET", product_path)
+check("P8 archived product hidden from public", s == 404, s)
+
 # ---------------------------------------------------------------- E. SUPPLIER SERVICE
 s, _, p = call("GET", "/suppliers/aquaart-hanoi")
 check("E1 public supplier page hides tax/commission", s == 200 and "taxCode" not in p["data"] and "commissionRate" not in p["data"], (s, p and list(p["data"].keys())))

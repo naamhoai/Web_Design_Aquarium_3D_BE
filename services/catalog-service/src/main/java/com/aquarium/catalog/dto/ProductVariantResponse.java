@@ -19,4 +19,5 @@ public class ProductVariantResponse {
     private Integer weightGrams;
     private String dimensionsCm;
     private String attributes;
+    private Boolean isActive;
 }
