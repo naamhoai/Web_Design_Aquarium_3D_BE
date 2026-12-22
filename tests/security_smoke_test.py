@@ -175,6 +175,8 @@ check("C7b failed checkout rolls back reservations", tank_after_fail["totalReser
 
 s, _, p = call("GET", "/orders/me", token=cust_token)
 check("C8 /orders/me lists own orders", s == 200 and any(o["id"] == order["id"] for o in p["data"]), s)
+check("C8b customer never sees commission/payout", s == 200 and all("commissionAmount" not in so and "payoutAmount" not in so
+      for o in [order, *p["data"]] for so in o["subOrders"]), s)
 
 # Tạo khách hàng thứ 2 (qua identity trực tiếp để không tốn hạn mức gateway)
 email2 = f"attacker{int(time.time())}@example.com"
@@ -208,6 +210,7 @@ check("D2 seed supplier/admin can log in", hn_token and hcm_token and admin_toke
 s, _, p = call("GET", "/sub-orders/mine", token=hn_token)
 mine = [so for so in (p["data"] if s == 200 else []) if so["id"] == sub_id]
 check("D3 supplier sees own sub-order with shipping address", s == 200 and mine and mine[0].get("shippingAddress"), s)
+check("D3a supplier still sees commission/payout", mine and mine[0].get("commissionAmount") is not None and mine[0].get("payoutAmount") is not None, s)
 s, _, p = call("GET", "/sub-orders/mine", token=cust_token)
 check("D3b customer cannot access supplier API", s == 403, s)
 s, _, p = call("PATCH", f"/sub-orders/{sub_id}/status", token=hcm_token, body={"status": "CONFIRMED"})

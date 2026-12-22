@@ -25,11 +25,13 @@ public class SubOrderResponse {
     private String storeName;
     private BigDecimal subtotal;
     private BigDecimal shippingFee;
-    private BigDecimal commissionAmount;
-    private BigDecimal payoutAmount;
     private SubOrderStatus status;
     private Instant createdAt;
     private List<OrderItemResponse> items;
+
+    /** Hoa hồng sàn và tiền shop nhận: chỉ điền cho nhà cung cấp/admin, không trả cho khách mua. */
+    private BigDecimal commissionAmount;
+    private BigDecimal payoutAmount;
 
     /** Chỉ điền cho nhà cung cấp/admin để giao hàng. */
     private String orderNumber;
@@ -44,8 +46,6 @@ public class SubOrderResponse {
                 .supplierId(subOrder.getSupplierId())
                 .subtotal(subOrder.getSubtotal())
                 .shippingFee(subOrder.getShippingFee())
-                .commissionAmount(subOrder.getCommissionAmount())
-                .payoutAmount(subOrder.getPayoutAmount())
                 .status(subOrder.getStatus())
                 .createdAt(subOrder.getCreatedAt())
                 .items(items)

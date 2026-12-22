@@ -312,7 +312,7 @@ public class OrderService {
         Order order = orderRepository.findById(orderId)
                 .filter(o -> canView(user, o))
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        return buildFullOrderResponse(order);
+        return buildFullOrderResponse(user, order);
     }
 
     @Transactional(readOnly = true)
@@ -323,13 +323,13 @@ public class OrderService {
         Order order = orderRepository.findByOrderNumber(orderNumber)
                 .filter(o -> canView(user, o))
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        return buildFullOrderResponse(order);
+        return buildFullOrderResponse(user, order);
     }
 
     @Transactional(readOnly = true)
-    public List<OrderResponse> getOrdersOfUser(UUID userId) {
+    public List<OrderResponse> getOrdersOfUser(AuthenticatedUser viewer, UUID userId) {
         return orderRepository.findTop50ByUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(this::buildFullOrderResponse)
+                .map(order -> buildFullOrderResponse(viewer, order))
                 .collect(Collectors.toList());
     }
 
@@ -365,7 +365,7 @@ public class OrderService {
         }
         order.setStatus(OrderStatus.CANCELLED);
         log.info("Đơn {} đã bị hủy bởi user {}", order.getOrderNumber(), user.id());
-        return buildFullOrderResponse(order);
+        return buildFullOrderResponse(user, order);
     }
 
     // ------------------------------------------------------------------ Đơn con (nhà cung cấp)
@@ -484,12 +484,15 @@ public class OrderService {
 
     // ------------------------------------------------------------------ Mapping
 
-    private OrderResponse buildFullOrderResponse(Order order) {
+    private OrderResponse buildFullOrderResponse(AuthenticatedUser viewer, Order order) {
         List<SubOrder> subOrders = subOrderRepository.findByOrderId(order.getId());
         Map<UUID, String> storeNames = supplierAccess.storeNames(subOrders.stream().map(SubOrder::getSupplierId).toList());
         List<SubOrderResponse> subOrderResponses = subOrders.stream().map(subOrder -> {
             SubOrderResponse response = SubOrderResponse.fromEntity(subOrder, itemsOf(subOrder));
             response.setStoreName(storeNames.get(subOrder.getSupplierId()));
+            if (viewer.isAdmin()) {
+                addPayout(response, subOrder);
+            }
             return response;
         }).collect(Collectors.toList());
         return OrderResponse.fromEntity(order, subOrderResponses);
@@ -498,12 +501,18 @@ public class OrderService {
     private SubOrderResponse fulfillmentView(SubOrder subOrder, Order order, Map<UUID, String> storeNames) {
         SubOrderResponse response = SubOrderResponse.fromEntity(subOrder, itemsOf(subOrder));
         response.setStoreName(storeNames.get(subOrder.getSupplierId()));
+        addPayout(response, subOrder);
         if (order != null) {
             response.setOrderNumber(order.getOrderNumber());
             response.setShippingAddress(order.getShippingAddress());
             response.setCustomerNotes(order.getCustomerNotes());
         }
         return response;
+    }
+
+    private static void addPayout(SubOrderResponse response, SubOrder subOrder) {
+        response.setCommissionAmount(subOrder.getCommissionAmount());
+        response.setPayoutAmount(subOrder.getPayoutAmount());
     }
 
     private List<OrderItemResponse> itemsOf(SubOrder subOrder) {

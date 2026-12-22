@@ -47,7 +47,7 @@ public class OrderController {
     @GetMapping("/me")
     @Operation(summary = "Lịch sử đơn hàng của tôi (50 đơn gần nhất)")
     public ApiResponse<List<OrderResponse>> getMyOrders(@AuthenticationPrincipal AuthenticatedUser user) {
-        return ApiResponse.success(orderService.getOrdersOfUser(user.id()));
+        return ApiResponse.success(orderService.getOrdersOfUser(user, user.id()));
     }
 
     @GetMapping("/{id}")
@@ -66,8 +66,8 @@ public class OrderController {
     @GetMapping("/user/{userId}")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Admin: lịch sử đơn hàng của một khách hàng")
-    public ApiResponse<List<OrderResponse>> getOrdersByUser(@PathVariable UUID userId) {
-        return ApiResponse.success(orderService.getOrdersOfUser(userId));
+    public ApiResponse<List<OrderResponse>> getOrdersByUser(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID userId) {
+        return ApiResponse.success(orderService.getOrdersOfUser(user, userId));
     }
 
     @PostMapping("/{id}/cancel")
