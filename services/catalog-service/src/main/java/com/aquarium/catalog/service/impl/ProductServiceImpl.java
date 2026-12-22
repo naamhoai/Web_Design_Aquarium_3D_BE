@@ -70,6 +70,7 @@ public class ProductServiceImpl implements ProductService {
         Map<UUID, List<ProductVariant>> variantsByProduct = productVariantRepository
                 .findByProductIdInAndIsActiveTrueOrderByCreatedAtAscSkuAsc(ids).stream()
                 .collect(Collectors.groupingBy(ProductVariant::getProductId));
+        Set<UUID> inStockIds = productVariantRepository.findInStockVariantIds(ids);
 
         Map<UUID, String> thumbnails = new HashMap<>();
         Map<UUID, List<ProductImage>> imagesByProduct = productImageRepository.findByProductIdInOrderBySortOrderAsc(ids).stream()
@@ -104,7 +105,11 @@ public class ProductServiceImpl implements ProductService {
                     .defaultVariantSku(variant != null ? variant.getSku() : null)
                     .price(variant != null ? variant.getPrice() : product.getBasePrice())
                     .originalPrice(variant != null ? variant.getOriginalPrice() : null)
-                    .variants(variants.stream().map(ProductVariantResponse::fromEntity).toList())
+                    .variants(variants.stream().map(v -> {
+                        ProductVariantResponse response = ProductVariantResponse.fromEntity(v);
+                        response.setInStock(inStockIds.contains(v.getId()));
+                        return response;
+                    }).toList())
                     .build();
         }).collect(Collectors.toList());
     }

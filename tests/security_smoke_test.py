@@ -264,6 +264,9 @@ s, _, p = call("GET", f"/products?keyword={test_sku}")
 listed = p["data"]["content"][0] if s == 200 and p["data"]["content"] else {}
 check("P6b public list offers every active variant, default first",
       [v["sku"] for v in listed.get("variants", [])] == [test_sku, f"{test_sku}-2"], (s, listed.get("variants")))
+check("P6c variants without stock are flagged, quantity not exposed",
+      [v.get("inStock") for v in listed.get("variants", [])] == [False, False]
+      and not any("stockQuantity" in v for v in listed.get("variants", [])), listed.get("variants"))
 s, _, p = call("PATCH", f"{product_path}/toggle-active?active=false", token=hn_token)
 check("P7 owner stops selling", s == 200 and p["data"]["status"] == "ARCHIVED", (s, msg(p)))
 s, _, p = call("GET", product_path)

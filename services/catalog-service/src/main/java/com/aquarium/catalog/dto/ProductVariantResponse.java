@@ -21,6 +21,8 @@ public class ProductVariantResponse {
     private String dimensionsCm;
     private String attributes;
     private Boolean isActive;
+    /** Còn hàng để đặt; chỉ có trong danh sách sản phẩm công khai. */
+    private Boolean inStock;
 
     public static ProductVariantResponse fromEntity(ProductVariant v) {
         return ProductVariantResponse.builder()
