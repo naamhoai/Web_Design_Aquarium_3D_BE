@@ -50,6 +50,7 @@ if not defined JWT_SECRET (
 )
 
 if not defined SWAGGER_ENABLED set "SWAGGER_ENABLED=true"
+if not defined GATEWAY_PORT set "GATEWAY_PORT=8080"
 
 REM ---------------------------------------------------------------------
 REM 3. Build common-core (các service dùng bản cài trong ~/.m2)
@@ -90,8 +91,8 @@ start "AquaRealm: Inventory Service (:8085)" /D "%BE_DIR%" cmd /k "mvnw.cmd -pl 
 echo [6/8] Order Service (:8086)...
 start "AquaRealm: Order Service (:8086)" /D "%BE_DIR%" cmd /k "mvnw.cmd -pl order-service spring-boot:run"
 
-echo [7/8] API Gateway (:8080)...
-start "AquaRealm: Gateway Service (:8080)" /D "%BE_DIR%" cmd /k "mvnw.cmd -pl gateway-service spring-boot:run"
+echo [7/8] API Gateway (:%GATEWAY_PORT%)...
+start "AquaRealm: Gateway Service (:%GATEWAY_PORT%)" /D "%BE_DIR%" cmd /k "mvnw.cmd -pl gateway-service spring-boot:run"
 
 if exist "%FE_DIR%\package.json" (
     echo [8/8] Frontend Vite ^(:5173^)...

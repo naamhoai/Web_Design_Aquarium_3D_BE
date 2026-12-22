@@ -77,6 +77,7 @@ if (-not $env:JWT_SECRET) {
     $env:JWT_SECRET = [Convert]::ToBase64String($bytes)
 }
 if (-not $env:SWAGGER_ENABLED) { $env:SWAGGER_ENABLED = "true" }
+if (-not $env:GATEWAY_PORT) { $env:GATEWAY_PORT = "8080" }
 
 # ---------------------------------------------------------------------
 # 3. Danh sách 7 Microservices
@@ -88,7 +89,7 @@ $services = @(
     @{ Name = "aquarium-3d-service"; Port = 8084 },
     @{ Name = "inventory-service";   Port = 8085 },
     @{ Name = "order-service";       Port = 8086 },
-    @{ Name = "gateway-service";     Port = 8080 }
+    @{ Name = "gateway-service";     Port = [int]$env:GATEWAY_PORT }
 )
 
 # Kiểm tra thiếu file JAR nào không
@@ -198,6 +199,6 @@ foreach ($p in $allPorts) {
 }
 Write-Host "-----------------------------------------------------------" -ForegroundColor Cyan
 Write-Host "  Web App  : http://localhost:5173" -ForegroundColor Yellow
-Write-Host "  Gateway  : http://localhost:8080" -ForegroundColor Yellow
+Write-Host "  Gateway  : http://localhost:$env:GATEWAY_PORT" -ForegroundColor Yellow
 Write-Host "  Xem log  : Get-Content logs\<ten-service>.log -Tail 50 -Wait" -ForegroundColor Gray
 Write-Host "  Dừng hết : .\stop_dev.bat" -ForegroundColor Gray

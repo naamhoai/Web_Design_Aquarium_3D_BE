@@ -20,6 +20,7 @@ Backend microservices (Spring Boot 3.3 / Java 21) cho sàn thương mại điệ
 1. Tạo database `aquarium_db` và chạy lần lượt `database/01_schema.sql`, `02_seed_data.sql`, `03_security_and_configurator.sql` (xem [database/README.md](database/README.md)).
    DB đã có từ phiên bản cũ: **chỉ cần chạy `03_security_and_configurator.sql`**.
 2. Sao chép `.env.example` thành `.env`, điền `POSTGRES_PASSWORD` và `JWT_SECRET`.
+   Cổng 8080 đã bị chiếm thì đổi `GATEWAY_PORT`, và đổi `VITE_API_BASE_URL` trong `.env` của frontend cho khớp.
 3. Clone repo frontend nằm cạnh repo này và chạy `npm install` trong đó.
 4. Khởi động từ thư mục repo này:
    - `.\start_dev.ps1`: chạy nhanh từ file JAR, log nằm trong `logs/`. Thêm `-Build` khi vừa sửa code Java, `-NoFe` để bỏ qua frontend.
