@@ -8,6 +8,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -66,6 +68,16 @@ public class InventoryController {
     public ApiResponse<InventoryItemResponse> stockOut(@AuthenticationPrincipal AuthenticatedUser user,
                                                        @Valid @RequestBody StockOutRequest request) {
         return ApiResponse.success("Xuất kho thành công", inventoryService.stockOut(user, request));
+    }
+
+    @PatchMapping("/items/{itemId}/low-stock-threshold")
+    @PreAuthorize("hasAnyRole('SUPPLIER', 'ADMIN')")
+    @Operation(summary = "S11: Đặt ngưỡng cảnh báo sắp hết (chủ kho hoặc admin)", security = @SecurityRequirement(name = "BearerAuth"))
+    public ApiResponse<InventoryItemResponse> updateLowStockThreshold(@AuthenticationPrincipal AuthenticatedUser user,
+                                                                      @PathVariable UUID itemId,
+                                                                      @RequestParam @Min(0) @Max(100000) int threshold) {
+        return ApiResponse.success("Cập nhật ngưỡng cảnh báo thành công",
+                inventoryService.updateLowStockThreshold(user, itemId, threshold));
     }
 
     @GetMapping("/alerts/low-stock")

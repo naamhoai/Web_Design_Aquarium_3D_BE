@@ -299,6 +299,13 @@ s, _, p = call("POST", "/inventory/stock-in", token=hn_token, body=stock_body)
 check("F4 owner stock-in", s == 200, (s, msg(p)))
 s, _, p = call("POST", "/inventory/reserve", token=hn_token, body={**stock_body, "quantity": 1})
 check("F5 manual reserve admin-only", s == 403, s)
+s, _, p = call("GET", f"/inventory/warehouses/{stock_body['warehouseId']}", token=hn_token)
+threshold_item = p["data"][0]
+threshold_path = f"/inventory/items/{threshold_item['id']}/low-stock-threshold"
+s, _, p = call("PATCH", f"{threshold_path}?threshold=9", token=hcm_token)
+check("F5a other supplier cannot change low-stock threshold -> 404", s == 404, (s, msg(p)))
+s, _, p = call("PATCH", f"{threshold_path}?threshold={threshold_item['lowStockThreshold']}", token=hn_token)
+check("F5b owner sets low-stock threshold", s == 200, (s, msg(p)))
 s, _, p = call("POST", "/inventory/stock-out", token=hn_token, body={**stock_body, "quantity": 100000})
 check("F6 free stock-out cannot exceed available", s == 400, (s, msg(p)))
 fish_variant = next(i["defaultVariantId"] for i in items if i["sku"] == "CFG-FISH-NEON")

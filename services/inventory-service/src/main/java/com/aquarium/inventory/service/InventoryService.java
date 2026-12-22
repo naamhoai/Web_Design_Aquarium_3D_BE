@@ -155,6 +155,15 @@ public class InventoryService {
         return withProductInfo(items.stream().map(InventoryItemResponse::fromEntity).collect(Collectors.toList()));
     }
 
+    @Transactional
+    public InventoryItemResponse updateLowStockThreshold(AuthenticatedUser user, UUID itemId, int threshold) {
+        InventoryItem item = inventoryItemRepository.lockById(itemId)
+                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
+        warehouseAccess.assertCanManageWarehouse(user, item.getWarehouseId());
+        item.setLowStockThreshold(threshold);
+        return withProductInfo(List.of(InventoryItemResponse.fromEntity(inventoryItemRepository.save(item)))).get(0);
+    }
+
     private InventoryItem lock(UUID warehouseId, UUID variantId) {
         return inventoryItemRepository.lockByWarehouseAndVariant(warehouseId, variantId)
                 .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
