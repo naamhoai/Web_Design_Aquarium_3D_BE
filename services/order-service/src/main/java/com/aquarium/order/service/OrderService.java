@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,6 +62,7 @@ public class OrderService {
     private final InventoryAllocator inventoryAllocator;
     private final SupplierAccess supplierAccess;
     private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbcTemplate;
 
     /** Phí vận chuyển do server quyết định — client không thể tự đặt. */
     @Value("${order.shipping.flat-fee:50000}")
@@ -368,6 +370,61 @@ public class OrderService {
         return buildFullOrderResponse(user, order);
     }
 
+    // ------------------------------------------------------------------ Thanh toán chuyển khoản (admin)
+
+    // shortcut: 200 đơn mới nhất, cần phân trang khi đơn chờ xử lý vượt số này
+    @Transactional(readOnly = true)
+    public List<OrderResponse> getTransfersToHandle(AuthenticatedUser admin) {
+        return orderRepository.findTransfersToHandle().stream()
+                .map(order -> buildFullOrderResponse(admin, order))
+                .toList();
+    }
+
+    @Transactional
+    public OrderResponse confirmPayment(AuthenticatedUser admin, UUID orderId, String transactionCode) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.PENDING
+                || order.getStatus() == OrderStatus.CANCELLED) {
+            throw new AppException(ErrorCode.CONFLICT, "Đơn này không còn chờ xác nhận chuyển khoản");
+        }
+        // Mã giao dịch là duy nhất: một lần chuyển tiền không xác nhận được cho hai đơn
+        int inserted = jdbcTemplate.update("""
+                INSERT INTO payment_transactions (order_id, transaction_code, provider, amount, status, payload, paid_at)
+                VALUES (?, ?, 'BANK_TRANSFER', ?, 'SUCCESS', jsonb_build_object('confirmedBy', ?::text), CURRENT_TIMESTAMP)
+                ON CONFLICT (transaction_code) DO NOTHING
+                """, orderId, transactionCode.toUpperCase(Locale.ROOT), order.getFinalAmount(), admin.id().toString());
+        if (inserted == 0) {
+            throw new AppException(ErrorCode.CONFLICT, "Mã giao dịch này đã dùng để xác nhận một đơn khác");
+        }
+        order.setPaymentStatus(PaymentStatus.SUCCESS);
+        if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+            order.setStatus(OrderStatus.PAID);
+        }
+        log.info("Đơn {} đã nhận chuyển khoản, xác nhận bởi {}", order.getOrderNumber(), admin.id());
+        return buildFullOrderResponse(admin, order);
+    }
+
+    /** Ghi nhận đã trả lại tiền cho đơn bị hủy sau khi khách chuyển khoản. */
+    @Transactional
+    public OrderResponse confirmRefund(AuthenticatedUser admin, UUID orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.SUCCESS
+                || order.getStatus() != OrderStatus.CANCELLED) {
+            throw new AppException(ErrorCode.CONFLICT, "Đơn này không cần hoàn tiền");
+        }
+        jdbcTemplate.update("""
+                UPDATE payment_transactions
+                SET status = 'REFUNDED',
+                    payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('refundedBy', ?::text, 'refundedAt', CURRENT_TIMESTAMP)
+                WHERE order_id = ? AND status = 'SUCCESS'
+                """, admin.id().toString(), orderId);
+        order.setPaymentStatus(PaymentStatus.REFUNDED);
+        log.info("Đơn {} đã hoàn tiền, ghi nhận bởi {}", order.getOrderNumber(), admin.id());
+        return buildFullOrderResponse(admin, order);
+    }
+
     // ------------------------------------------------------------------ Đơn con (nhà cung cấp)
 
     @Transactional(readOnly = true)
@@ -399,6 +456,12 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.CANCELLED || !isTransitionAllowed(current, target, user.isAdmin())) {
             throw new AppException(ErrorCode.INVALID_STATUS_TRANSITION,
                     "Không thể chuyển đơn hàng con từ " + current + " sang " + target);
+        }
+
+        if (target == SubOrderStatus.SHIPPING && order.getPaymentMethod() != PaymentMethod.COD
+                && order.getPaymentStatus() != PaymentStatus.SUCCESS) {
+            throw new AppException(ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Đơn chuyển khoản chưa được xác nhận đã nhận tiền, chưa thể giao hàng");
         }
 
         List<OrderItem> items = orderItemRepository.findBySubOrderId(subOrder.getId());
@@ -473,6 +536,11 @@ public class OrderService {
             next = order.getStatus();
         }
         order.setStatus(next);
+        // COD: tiền được thu khi giao, nên giao xong toàn bộ là đã thanh toán
+        if (order.getPaymentMethod() == PaymentMethod.COD && order.getPaymentStatus() == PaymentStatus.PENDING
+                && (next == OrderStatus.DELIVERED || next == OrderStatus.COMPLETED)) {
+            order.setPaymentStatus(PaymentStatus.SUCCESS);
+        }
     }
 
     private void releaseReservations(List<OrderItem> items) {

@@ -3,6 +3,7 @@ package com.aquarium.order.controller;
 import com.aquarium.common.dto.ApiResponse;
 import com.aquarium.common.security.AuthenticatedUser;
 import com.aquarium.order.dto.CheckoutRequest;
+import com.aquarium.order.dto.ConfirmPaymentRequest;
 import com.aquarium.order.dto.QuoteRequest;
 import com.aquarium.order.dto.QuoteResponse;
 import com.aquarium.order.dto.OrderResponse;
@@ -68,6 +69,28 @@ public class OrderController {
     @Operation(summary = "Admin: lịch sử đơn hàng của một khách hàng")
     public ApiResponse<List<OrderResponse>> getOrdersByUser(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID userId) {
         return ApiResponse.success(orderService.getOrdersOfUser(user, userId));
+    }
+
+    @GetMapping("/payments/pending")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Admin: đơn chuyển khoản chờ xác nhận tiền về, hoặc đã hủy cần hoàn tiền")
+    public ApiResponse<List<OrderResponse>> getTransfersToHandle(@AuthenticationPrincipal AuthenticatedUser user) {
+        return ApiResponse.success(orderService.getTransfersToHandle(user));
+    }
+
+    @PostMapping("/{id}/confirm-payment")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Admin: xác nhận đã nhận chuyển khoản, kèm mã giao dịch ngân hàng")
+    public ApiResponse<OrderResponse> confirmPayment(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id,
+                                                     @Valid @RequestBody ConfirmPaymentRequest request) {
+        return ApiResponse.success("Đã xác nhận thanh toán", orderService.confirmPayment(user, id, request.getTransactionCode()));
+    }
+
+    @PostMapping("/{id}/confirm-refund")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Admin: ghi nhận đã hoàn tiền cho đơn chuyển khoản bị hủy")
+    public ApiResponse<OrderResponse> confirmRefund(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {
+        return ApiResponse.success("Đã ghi nhận hoàn tiền", orderService.confirmRefund(user, id));
     }
 
     @PostMapping("/{id}/cancel")

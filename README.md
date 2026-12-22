@@ -12,7 +12,7 @@ Backend microservices (Spring Boot 3.3 / Java 21) cho sàn thương mại điệ
 | `catalog-service` | 8083 | Danh mục, sản phẩm, biến thể: xem công khai, shop thêm / sửa / ngừng bán hàng của mình |
 | `aquarium-3d-service` | 8084 | BOM bóc tách 6 tầng, kiểm tra tương thích sinh học, bản vẽ 3D |
 | `inventory-service` | 8085 | Tồn kho đa kho, cách ly kiểm dịch, ghi nhận hao hụt |
-| `order-service` | 8086 | Giỏ hàng, đặt hàng (tách đơn theo nhà cung cấp), xử lý đơn con |
+| `order-service` | 8086 | Giỏ hàng, đặt hàng (tách đơn theo nhà cung cấp), xử lý đơn con, admin xác nhận chuyển khoản và hoàn tiền |
 | `common-core` | – | Thư viện dùng chung: `ApiResponse`, xử lý lỗi, **bảo mật JWT** |
 
 ## Chạy trên máy dev
@@ -40,7 +40,7 @@ Tài khoản mẫu (chỉ dev, mật khẩu `Dev@123456`): `customer_nam@gmail.c
 - **Phân quyền (deny-by-default)**: endpoint nào không khai báo trong `aquarium.security.public-endpoints`
   đều yêu cầu đăng nhập. Người dùng lấy từ JWT, không nhận `userId` từ client; kiểm tra quyền sở hữu ở mọi
   thao tác (đơn hàng, giỏ hàng, bản vẽ, kho, gian hàng) — người khác nhận 404 để không lộ dữ liệu.
-  Duyệt nhà cung cấp / hoa hồng / hoàn tất đơn: chỉ `ADMIN`.
+  Duyệt nhà cung cấp / hoa hồng / hoàn tất đơn / xác nhận chuyển khoản / hoàn tiền: chỉ `ADMIN`.
 - **Toàn vẹn giá**: giá, phí ship, giảm giá luôn do server tính theo SKU; tồn kho được giữ bằng câu lệnh
   UPDATE có điều kiện / khóa dòng nên không bán vượt tồn khi đặt hàng đồng thời.
 - **Chống lạm dụng**: gateway giới hạn 300 request/phút/IP (20/phút cho đăng nhập/đăng ký/làm mới token),

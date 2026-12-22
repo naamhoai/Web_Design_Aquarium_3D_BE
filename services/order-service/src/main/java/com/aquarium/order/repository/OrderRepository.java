@@ -20,6 +20,17 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     List<Order> findByStatusOrderByCreatedAtDesc(OrderStatus status);
     boolean existsByOrderNumber(String orderNumber);
 
+    /** Đơn chuyển khoản admin phải xử lý: chờ nhận tiền, hoặc đã nhận tiền nhưng đơn bị hủy nên phải hoàn. */
+    @Query(nativeQuery = true, value = """
+            SELECT * FROM orders
+            WHERE payment_method = 'BANK_TRANSFER'
+              AND ((payment_status = 'PENDING' AND status <> 'CANCELLED')
+                OR (payment_status = 'SUCCESS' AND status = 'CANCELLED'))
+            ORDER BY created_at DESC
+            LIMIT 200
+            """)
+    List<Order> findTransfersToHandle();
+
     /** Khóa đơn hàng khi đổi trạng thái để tránh hai thao tác hủy/xử lý chạy chồng nhau. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :id")

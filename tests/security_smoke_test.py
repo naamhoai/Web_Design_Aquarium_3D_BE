@@ -237,6 +237,35 @@ s, _, p = call("PATCH", f"/sub-orders/{sub_id}/status", token=admin_token, body=
 check("D12 admin completes", s == 200, (s, msg(p)))
 s, _, p = call("GET", f"/orders/{order2['id']}", token=cust_token)
 check("D13 master order COMPLETED", s == 200 and p["data"]["status"] == "COMPLETED", p and p["data"].get("status"))
+check("D14 delivered COD order is paid", p["data"]["paymentStatus"] == "SUCCESS", p["data"].get("paymentStatus"))
+
+
+def transfer_order():
+    status, _, body = call("POST", "/orders/checkout", token=cust_token,
+                           body={"items": [{"sku": "LED-CHIHIROS-C2-BLK", "quantity": 1}], "paymentMethod": "BANK_TRANSFER", "shippingAddress": address})
+    return body["data"] if status == 201 else None
+
+
+paid, other = transfer_order(), transfer_order()
+pay_path, bank_ref = f"/orders/{paid['id']}/confirm-payment", f"SMOKE{int(time.time())}"
+for name, token in (("customer", cust_token), ("supplier", hn_token)):
+    s, _, p = call("POST", pay_path, token=token, body={"transactionCode": bank_ref})
+    check(f"D15 {name} cannot confirm payment", s == 403, s)
+    s, _, p = call("GET", "/orders/payments/pending", token=token)
+    check(f"D16 {name} cannot list payments", s == 403, s)
+for st in ("CONFIRMED", "PACKING"):
+    call("PATCH", f"/sub-orders/{other['subOrders'][0]['id']}/status", token=hn_token, body={"status": st})
+s, _, p = call("PATCH", f"/sub-orders/{other['subOrders'][0]['id']}/status", token=hn_token, body={"status": "SHIPPING"})
+check("D17 unpaid transfer cannot be shipped", s == 409, (s, msg(p)))
+s, _, p = call("POST", f"/orders/{paid['id']}/confirm-refund", token=admin_token)
+check("D18 cannot refund an unpaid order", s == 409, (s, msg(p)))
+s, _, p = call("POST", pay_path, token=admin_token, body={"transactionCode": bank_ref})
+check("D19 admin confirms payment", s == 200 and p["data"]["paymentStatus"] == "SUCCESS" and p["data"]["status"] == "PAID", (s, msg(p)))
+s, _, p = call("POST", f"/orders/{other['id']}/confirm-payment", token=admin_token, body={"transactionCode": bank_ref.lower()})
+check("D20 one bank transaction cannot pay two orders", s == 409, (s, msg(p)))
+call("POST", f"/orders/{paid['id']}/cancel", token=cust_token)
+s, _, p = call("POST", f"/orders/{paid['id']}/confirm-refund", token=admin_token)
+check("D21 cancelled paid order is refunded", s == 200 and p["data"]["paymentStatus"] == "REFUNDED", (s, msg(p)))
 
 # ---------------------------------------------------------------- D2. SUPPLIER PRODUCTS
 test_sku = f"TEST-{int(time.time())}"
