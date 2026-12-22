@@ -1,5 +1,7 @@
 package com.aquarium.order.dto;
 
+import com.aquarium.order.entity.PaymentMethod;
+import com.aquarium.order.entity.PaymentStatus;
 import com.aquarium.order.entity.SubOrder;
 import com.aquarium.order.entity.SubOrderStatus;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -37,6 +39,8 @@ public class SubOrderResponse {
     private String orderNumber;
     private String shippingAddress;
     private String customerNotes;
+    private PaymentMethod paymentMethod;
+    private PaymentStatus paymentStatus;
 
     public static SubOrderResponse fromEntity(SubOrder subOrder, List<OrderItemResponse> items) {
         if (subOrder == null) return null;

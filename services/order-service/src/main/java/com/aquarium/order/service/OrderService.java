@@ -440,7 +440,8 @@ public class OrderService {
         }
         UUID own = supplierAccess.findActiveSupplierIdByUser(user.id()).orElse(null);
         if (own == null || !own.equals(supplierId)) {
-            throw new AppException(ErrorCode.UNAUTHORIZED);
+            // Giống hệt đơn không tồn tại, để không lộ đơn của shop khác
+            throw new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy đơn hàng con");
         }
     }
 
@@ -506,6 +507,8 @@ public class OrderService {
             response.setOrderNumber(order.getOrderNumber());
             response.setShippingAddress(order.getShippingAddress());
             response.setCustomerNotes(order.getCustomerNotes());
+            response.setPaymentMethod(order.getPaymentMethod());
+            response.setPaymentStatus(order.getPaymentStatus());
         }
         return response;
     }

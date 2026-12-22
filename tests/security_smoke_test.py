@@ -214,7 +214,7 @@ check("D3a supplier still sees commission/payout", mine and mine[0].get("commiss
 s, _, p = call("GET", "/sub-orders/mine", token=cust_token)
 check("D3b customer cannot access supplier API", s == 403, s)
 s, _, p = call("PATCH", f"/sub-orders/{sub_id}/status", token=hcm_token, body={"status": "CONFIRMED"})
-check("D4 other supplier cannot update sub-order", s == 403, (s, msg(p)))
+check("D4 other supplier cannot update sub-order", s == 404, (s, msg(p)))
 s, _, p = call("PATCH", f"/sub-orders/{sub_id}/status", token=hn_token, body={"status": "SHIPPING"})
 check("D5 invalid transition PENDING->SHIPPING -> 409", s == 409, (s, msg(p)))
 before_ship = stock(led_variant)
