@@ -35,12 +35,17 @@ order:
   shipping:
     # Phí vận chuyển do server quyết định (VND / đơn hàng)
     flat-fee: ${ORDER_SHIPPING_FLAT_FEE:50000}
+  payment:
+    # Khóa bí mật HMAC của webhook SePay; để trống = tắt tự xác nhận chuyển khoản
+    sepay-webhook-secret: ${SEPAY_WEBHOOK_SECRET:}
 
 aquarium:
   security:
     # Mọi endpoint của order-service đều yêu cầu đăng nhập, trừ báo giá giỏ hàng (giá là dữ liệu công khai)
+    # và webhook SePay (tự xác thực bằng chữ ký HMAC)
     public-endpoints:
       - POST /api/v1/orders/quote
+      - POST /api/v1/orders/payments/sepay-webhook
     max-request-bytes: 65536
 
 springdoc:

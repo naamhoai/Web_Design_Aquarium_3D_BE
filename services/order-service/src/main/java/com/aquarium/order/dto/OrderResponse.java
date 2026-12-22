@@ -34,6 +34,13 @@ public class OrderResponse {
     private Instant createdAt;
     private List<SubOrderResponse> subOrders;
 
+    /** Chỉ điền cho đơn chuyển khoản đã nhận tiền mà có phần bị hủy. */
+    private BigDecimal refundedAmount;
+    private BigDecimal refundDue;
+
+    /** Chỉ điền trong danh sách đã xác nhận của admin. */
+    private String bankTransactionCode;
+
     public static OrderResponse fromEntity(Order order, List<SubOrderResponse> subOrders) {
         if (order == null) return null;
         return OrderResponse.builder()

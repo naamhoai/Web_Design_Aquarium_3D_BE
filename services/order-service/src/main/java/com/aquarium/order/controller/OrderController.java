@@ -4,6 +4,7 @@ import com.aquarium.common.dto.ApiResponse;
 import com.aquarium.common.security.AuthenticatedUser;
 import com.aquarium.order.dto.CheckoutRequest;
 import com.aquarium.order.dto.ConfirmPaymentRequest;
+import com.aquarium.order.dto.ConfirmRefundRequest;
 import com.aquarium.order.dto.QuoteRequest;
 import com.aquarium.order.dto.QuoteResponse;
 import com.aquarium.order.dto.OrderResponse;
@@ -73,7 +74,7 @@ public class OrderController {
 
     @GetMapping("/payments/pending")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Admin: đơn chuyển khoản chờ xác nhận tiền về, hoặc đã hủy cần hoàn tiền")
+    @Operation(summary = "Admin: đơn chuyển khoản chờ xác nhận tiền về, hoặc có phần bị hủy cần hoàn tiền")
     public ApiResponse<List<OrderResponse>> getTransfersToHandle(@AuthenticationPrincipal AuthenticatedUser user) {
         return ApiResponse.success(orderService.getTransfersToHandle(user));
     }
@@ -86,11 +87,26 @@ public class OrderController {
         return ApiResponse.success("Đã xác nhận thanh toán", orderService.confirmPayment(user, id, request.getTransactionCode()));
     }
 
+    @GetMapping("/payments/confirmed")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Admin: 50 đơn được xác nhận chuyển khoản gần nhất")
+    public ApiResponse<List<OrderResponse>> getConfirmedTransfers(@AuthenticationPrincipal AuthenticatedUser user) {
+        return ApiResponse.success(orderService.getConfirmedTransfers(user));
+    }
+
+    @PostMapping("/{id}/void-payment")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Admin: gỡ xác nhận chuyển khoản nhầm đơn")
+    public ApiResponse<OrderResponse> voidPayment(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {
+        return ApiResponse.success("Đã gỡ xác nhận thanh toán", orderService.voidPayment(user, id));
+    }
+
     @PostMapping("/{id}/confirm-refund")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Admin: ghi nhận đã hoàn tiền cho đơn chuyển khoản bị hủy")
-    public ApiResponse<OrderResponse> confirmRefund(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {
-        return ApiResponse.success("Đã ghi nhận hoàn tiền", orderService.confirmRefund(user, id));
+    @Operation(summary = "Admin: ghi nhận đã hoàn tiền cho phần bị hủy của đơn chuyển khoản")
+    public ApiResponse<OrderResponse> confirmRefund(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id,
+                                                    @Valid @RequestBody ConfirmRefundRequest request) {
+        return ApiResponse.success("Đã ghi nhận hoàn tiền", orderService.confirmRefund(user, id, request.getAmount()));
     }
 
     @PostMapping("/{id}/cancel")

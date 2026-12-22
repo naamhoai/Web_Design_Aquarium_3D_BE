@@ -6,8 +6,11 @@ CHỈ CHẠY TRÊN DATABASE THỬ NGHIỆM (tạo từ database/01 -> 02 -> 03):
 Cách chạy (Python 3.9+, không cần thư viện ngoài), khi 7 service + gateway đang chạy:
     python tests/security_smoke_test.py
 Tùy chỉnh địa chỉ: AQ_GATEWAY_URL, AQ_IDENTITY_URL, AQ_FRONTEND_ORIGIN.
+Đặt SEPAY_WEBHOOK_SECRET giống order-service để kiểm tra cả phần tự xác nhận chuyển khoản.
 Lưu ý: bước cuối (H9) làm IP hiện tại bị giới hạn tần suất ~60 giây.
 """
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -240,9 +243,9 @@ check("D13 master order COMPLETED", s == 200 and p["data"]["status"] == "COMPLET
 check("D14 delivered COD order is paid", p["data"]["paymentStatus"] == "SUCCESS", p["data"].get("paymentStatus"))
 
 
-def transfer_order():
+def transfer_order(*skus):
     status, _, body = call("POST", "/orders/checkout", token=cust_token,
-                           body={"items": [{"sku": "LED-CHIHIROS-C2-BLK", "quantity": 1}], "paymentMethod": "BANK_TRANSFER", "shippingAddress": address})
+                           body={"items": [{"sku": sku, "quantity": 1} for sku in skus or ("LED-CHIHIROS-C2-BLK",)], "paymentMethod": "BANK_TRANSFER", "shippingAddress": address})
     return body["data"] if status == 201 else None
 
 
@@ -257,15 +260,67 @@ for st in ("CONFIRMED", "PACKING"):
     call("PATCH", f"/sub-orders/{other['subOrders'][0]['id']}/status", token=hn_token, body={"status": st})
 s, _, p = call("PATCH", f"/sub-orders/{other['subOrders'][0]['id']}/status", token=hn_token, body={"status": "SHIPPING"})
 check("D17 unpaid transfer cannot be shipped", s == 409, (s, msg(p)))
-s, _, p = call("POST", f"/orders/{paid['id']}/confirm-refund", token=admin_token)
+s, _, p = call("POST", f"/orders/{paid['id']}/confirm-refund", token=admin_token, body={"amount": paid["finalAmount"]})
 check("D18 cannot refund an unpaid order", s == 409, (s, msg(p)))
 s, _, p = call("POST", pay_path, token=admin_token, body={"transactionCode": bank_ref})
 check("D19 admin confirms payment", s == 200 and p["data"]["paymentStatus"] == "SUCCESS" and p["data"]["status"] == "PAID", (s, msg(p)))
 s, _, p = call("POST", f"/orders/{other['id']}/confirm-payment", token=admin_token, body={"transactionCode": bank_ref.lower()})
 check("D20 one bank transaction cannot pay two orders", s == 409, (s, msg(p)))
+for path, body in (("void-payment", None), ("confirm-refund", {"amount": 1})):
+    s, _, p = call("POST", f"/orders/{paid['id']}/{path}", token=cust_token, body=body)
+    check(f"D20b customer cannot call {path}", s == 403, s)
+s, _, p = call("POST", f"/orders/{paid['id']}/void-payment", token=admin_token)
+check("D20c admin voids a wrong confirmation", s == 200 and p["data"]["paymentStatus"] == "PENDING" and p["data"]["status"] == "PENDING_PAYMENT", (s, msg(p)))
+s, _, p = call("POST", f"/orders/{other['id']}/confirm-payment", token=admin_token, body={"transactionCode": bank_ref})
+check("D20d voided transaction code can pay the right order", s == 200, (s, msg(p)))
+call("POST", pay_path, token=admin_token, body={"transactionCode": bank_ref + "-2"})
 call("POST", f"/orders/{paid['id']}/cancel", token=cust_token)
-s, _, p = call("POST", f"/orders/{paid['id']}/confirm-refund", token=admin_token)
+s, _, p = call("POST", f"/orders/{paid['id']}/confirm-refund", token=admin_token, body={"amount": paid["finalAmount"]})
 check("D21 cancelled paid order is refunded", s == 200 and p["data"]["paymentStatus"] == "REFUNDED", (s, msg(p)))
+
+multi = transfer_order("LED-CHIHIROS-C2-BLK", "CFG-FISH-NEON")
+call("POST", f"/orders/{multi['id']}/confirm-payment", token=admin_token, body={"transactionCode": bank_ref + "-3"})
+hn_sub = next(so for so in multi["subOrders"] if so["storeName"].startswith("AquaArt"))
+due = float(hn_sub["subtotal"]) + float(hn_sub["shippingFee"])
+call("PATCH", f"/sub-orders/{hn_sub['id']}/status", token=hn_token, body={"status": "CANCELLED"})
+s, _, p = call("GET", f"/orders/{multi['id']}", token=cust_token)
+check("D22 one shop cancels a paid order -> only its part is due", s == 200 and float(p["data"]["refundDue"]) == due, (s, due, p["data"].get("refundDue")))
+s, _, p = call("POST", f"/orders/{multi['id']}/confirm-refund", token=admin_token, body={"amount": due + 1})
+check("D23 refund amount must match the server's", s == 409, (s, msg(p)))
+s, _, p = call("POST", f"/orders/{multi['id']}/confirm-refund", token=admin_token, body={"amount": due})
+check("D24 partial refund keeps the order paid", s == 200 and p["data"]["paymentStatus"] == "SUCCESS" and float(p["data"]["refundDue"]) == 0, (s, msg(p)))
+s, _, p = call("POST", f"/orders/{multi['id']}/confirm-refund", token=admin_token, body={"amount": due})
+check("D25 cannot refund twice", s == 409, (s, msg(p)))
+
+sepay_secret = os.environ.get("SEPAY_WEBHOOK_SECRET", "")
+
+
+def sepay(order_, amount, ref, secret=sepay_secret, age=0):
+    raw = json.dumps({"id": 1, "transferType": "in", "transferAmount": amount, "referenceCode": ref,
+                      "content": order_["orderNumber"].replace("-", "") + " chuyen tien"}).encode()
+    ts = str(int(time.time()) - age)
+    sig = "sha256=" + hmac.new(secret.encode(), ts.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    return call("POST", "/orders/payments/sepay-webhook", raw=raw, headers={"X-SePay-Signature": sig, "X-SePay-Timestamp": ts})
+
+
+def payment_status(order_):
+    return call("GET", f"/orders/{order_['id']}", token=cust_token)[2]["data"]["paymentStatus"]
+
+
+if not sepay_secret:
+    print("SKIP  D26-D30 SePay webhook (chưa đặt SEPAY_WEBHOOK_SECRET)")
+else:
+    auto = transfer_order()
+    total = int(float(auto["finalAmount"]))
+    check("D26 forged signature -> 401", sepay(auto, total, "X1", secret="wrong")[0] == 401 and payment_status(auto) == "PENDING")
+    check("D27 replayed old request -> 401", sepay(auto, total, "X1", age=600)[0] == 401 and payment_status(auto) == "PENDING")
+    check("D28 wrong amount is left for admin", sepay(auto, total - 1, bank_ref + "-4")[0] == 200 and payment_status(auto) == "PENDING")
+    s, _, p = sepay(auto, total, bank_ref + "-5")
+    check("D29 matching transfer is confirmed", s == 200 and p == {"success": True} and payment_status(auto) == "SUCCESS", (s, p))
+    second = transfer_order()
+    check("D30 same bank reference cannot pay another order", sepay(second, total, bank_ref + "-5")[0] == 200 and payment_status(second) == "PENDING")
+    for o in (auto, second):
+        call("POST", f"/orders/{o['id']}/cancel", token=cust_token)
 
 # ---------------------------------------------------------------- D2. SUPPLIER PRODUCTS
 test_sku = f"TEST-{int(time.time())}"
@@ -289,8 +344,8 @@ s, _, p = call("POST", "/products", token=hcm_token,
 check("P6 cannot take over another shop's product SKU", s == 409, (s, msg(p)))
 s, _, p = call("POST", f"{product_path}/variants", token=hn_token, body={"sku": f"{test_sku}-2", "name": "Large", "price": 700000})
 check("P6a owner adds a variant", s in (200, 201), (s, msg(p)))
-s, _, p = call("GET", f"/products?keyword={test_sku}")
-listed = p["data"]["content"][0] if s == 200 and p["data"]["content"] else {}
+s, _, p = call("GET", "/products?keyword=Smoke%20test%20product")
+listed = next((i for i in p["data"]["content"] if i["id"] == my_product["id"]), {}) if s == 200 else {}
 check("P6b public list offers every active variant, default first",
       [v["sku"] for v in listed.get("variants", [])] == [test_sku, f"{test_sku}-2"], (s, listed.get("variants")))
 check("P6c variants without stock are flagged, quantity not exposed",

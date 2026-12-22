@@ -40,7 +40,8 @@ Tài khoản mẫu (chỉ dev, mật khẩu `Dev@123456`): `customer_nam@gmail.c
 - **Phân quyền (deny-by-default)**: endpoint nào không khai báo trong `aquarium.security.public-endpoints`
   đều yêu cầu đăng nhập. Người dùng lấy từ JWT, không nhận `userId` từ client; kiểm tra quyền sở hữu ở mọi
   thao tác (đơn hàng, giỏ hàng, bản vẽ, kho, gian hàng) — người khác nhận 404 để không lộ dữ liệu.
-  Duyệt nhà cung cấp / hoa hồng / hoàn tất đơn / xác nhận chuyển khoản / hoàn tiền: chỉ `ADMIN`.
+  Duyệt nhà cung cấp / hoa hồng / hoàn tất đơn / xác nhận chuyển khoản / gỡ xác nhận / hoàn tiền: chỉ `ADMIN`.
+  Webhook SePay không dùng JWT mà xác thực bằng chữ ký HMAC trên nội dung gốc, từ chối request cũ quá 5 phút.
 - **Toàn vẹn giá**: giá, phí ship, giảm giá luôn do server tính theo SKU; tồn kho được giữ bằng câu lệnh
   UPDATE có điều kiện / khóa dòng nên không bán vượt tồn khi đặt hàng đồng thời.
 - **Chống lạm dụng**: gateway giới hạn 300 request/phút/IP (20/phút cho đăng nhập/đăng ký/làm mới token),
@@ -53,13 +54,25 @@ Tài khoản mẫu (chỉ dev, mật khẩu `Dev@123456`): `customer_nam@gmail.c
 - **Header**: `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, CSP cho `/api/**`.
 
 ### Kiểm thử hồi quy bảo mật
-`tests/security_smoke_test.py` (Python 3, không cần thư viện ngoài) kiểm tra ~95 điểm: CORS, cookie refresh,
+`tests/security_smoke_test.py` (Python 3, không cần thư viện ngoài) kiểm tra ~155 điểm: CORS, cookie refresh,
 xoay vòng/thu hồi token, IDOR đơn hàng, giá tính phía server, chống bán vượt tồn, phân quyền nhà cung cấp/kho,
 khóa đăng nhập, rate-limit... Chạy sau mỗi lần sửa backend — **chỉ trên database thử nghiệm** vì script tạo dữ liệu thật:
 
 ```bash
 python tests/security_smoke_test.py
 ```
+
+Cần database vừa tạo mới (chạy lại trên database cũ sẽ báo lỗi ở vài mục đếm tồn kho).
+Đặt `SEPAY_WEBHOOK_SECRET` giống order-service để kiểm tra cả phần tự xác nhận chuyển khoản.
+
+### Tự xác nhận chuyển khoản (SePay)
+Mặc định tắt, admin xác nhận bằng tay. Để bật:
+1. Tạo webhook trên SePay trỏ tới `https://<tên miền>/api/v1/orders/payments/sepay-webhook`, kiểu dữ liệu JSON,
+   xác thực **HMAC-SHA256**. SePay không gọi được vào `localhost`.
+2. Chép Secret Key vào `SEPAY_WEBHOOK_SECRET` trong `.env` rồi khởi động lại order-service.
+
+Đơn chỉ được tự xác nhận khi nội dung chuyển khoản có mã đơn và **đúng số tiền**. Giao dịch không khớp được ghi vào
+log của order-service và để admin đối chiếu tay. Hoàn tiền luôn do admin tự chuyển rồi ghi nhận.
 
 ### Việc cần làm khi triển khai thật
 - Đặt gateway sau reverse proxy HTTPS (nginx/Caddy), bật `RATE_LIMIT_TRUST_XFF=true` nếu proxy thêm `X-Forwarded-For`.

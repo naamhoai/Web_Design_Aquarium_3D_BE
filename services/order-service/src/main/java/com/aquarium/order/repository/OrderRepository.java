@@ -20,13 +20,17 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     List<Order> findByStatusOrderByCreatedAtDesc(OrderStatus status);
     boolean existsByOrderNumber(String orderNumber);
 
-    /** Đơn chuyển khoản admin phải xử lý: chờ nhận tiền, hoặc đã nhận tiền nhưng đơn bị hủy nên phải hoàn. */
+    /** Đơn chuyển khoản admin phải xử lý: chờ nhận tiền, hoặc đã nhận tiền mà phần bị hủy chưa hoàn đủ. Cần hoàn xếp trước. */
     @Query(nativeQuery = true, value = """
-            SELECT * FROM orders
-            WHERE payment_method = 'BANK_TRANSFER'
-              AND ((payment_status = 'PENDING' AND status <> 'CANCELLED')
-                OR (payment_status = 'SUCCESS' AND status = 'CANCELLED'))
-            ORDER BY created_at DESC
+            SELECT o.* FROM orders o
+            WHERE o.payment_method = 'BANK_TRANSFER'
+              AND ((o.payment_status = 'PENDING' AND o.status <> 'CANCELLED')
+                OR (o.payment_status = 'SUCCESS'
+                    AND (SELECT COALESCE(SUM(s.subtotal + s.shipping_fee), 0) FROM sub_orders s
+                         WHERE s.order_id = o.id AND s.status = 'CANCELLED')
+                      > (SELECT COALESCE(SUM(t.amount), 0) FROM payment_transactions t
+                         WHERE t.order_id = o.id AND t.status = 'REFUNDED')))
+            ORDER BY (o.payment_status = 'SUCCESS') DESC, o.created_at DESC
             LIMIT 200
             """)
     List<Order> findTransfersToHandle();
@@ -35,4 +39,8 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :id")
     Optional<Order> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.orderNumber = :orderNumber")
+    Optional<Order> findByOrderNumberForUpdate(@Param("orderNumber") String orderNumber);
 }

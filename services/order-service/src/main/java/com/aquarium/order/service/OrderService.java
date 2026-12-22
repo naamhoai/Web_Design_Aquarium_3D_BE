@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -39,6 +40,8 @@ public class OrderService {
     private static final Set<PaymentMethod> SUPPORTED_PAYMENT_METHODS = EnumSet.of(PaymentMethod.COD, PaymentMethod.BANK_TRANSFER);
     private static final int MAX_QTY_PER_VARIANT = 99;
     private static final Pattern ORDER_NUMBER_FORMAT = Pattern.compile("^ORD-\\d{8}-[A-Z0-9]{6,8}$");
+    /** Mã đơn trong nội dung chuyển khoản: nhiều ngân hàng bỏ dấu gạch hoặc đổi thành khoảng trắng. */
+    private static final Pattern ORDER_NUMBER_IN_MEMO = Pattern.compile("ORD[- ]?(\\d{8})[- ]?([A-Z0-9]{8})");
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     /** Chuyển trạng thái đơn con mà nhà cung cấp được phép thực hiện. */
@@ -388,41 +391,134 @@ public class OrderService {
                 || order.getStatus() == OrderStatus.CANCELLED) {
             throw new AppException(ErrorCode.CONFLICT, "Đơn này không còn chờ xác nhận chuyển khoản");
         }
-        // Mã giao dịch là duy nhất: một lần chuyển tiền không xác nhận được cho hai đơn
+        if (!markPaid(order, transactionCode, admin.id().toString())) {
+            throw new AppException(ErrorCode.CONFLICT, "Mã giao dịch này đã dùng để xác nhận một đơn khác");
+        }
+        return buildFullOrderResponse(admin, order);
+    }
+
+    /**
+     * Tiền vào do ngân hàng báo: chỉ tự xác nhận khi nội dung có mã đơn và đúng số tiền.
+     * Không khớp thì bỏ qua, đơn vẫn nằm trong danh sách chờ để admin đối chiếu tay.
+     */
+    @Transactional
+    public void receiveBankTransfer(String memo, BigDecimal amount, String transactionCode) {
+        Matcher matcher = ORDER_NUMBER_IN_MEMO.matcher(memo.toUpperCase(Locale.ROOT));
+        Order order = matcher.find()
+                ? orderRepository.findByOrderNumberForUpdate("ORD-" + matcher.group(1) + "-" + matcher.group(2)).orElse(null)
+                : null;
+        // Đơn đã hủy vẫn ghi nhận: tiền đã về nên phải hiện ở mục cần hoàn
+        if (order == null || order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER
+                || order.getPaymentStatus() != PaymentStatus.PENDING || order.getFinalAmount().compareTo(amount) != 0) {
+            log.warn("Giao dịch ngân hàng {} ({} VND) không khớp đơn nào đang chờ, cần đối chiếu tay (đơn: {})",
+                    transactionCode, amount, order == null ? "không tìm thấy" : order.getOrderNumber());
+            return;
+        }
+        if (!markPaid(order, transactionCode, "SEPAY")) {
+            log.warn("Giao dịch ngân hàng {} đã được ghi nhận trước đó, bỏ qua", transactionCode);
+        }
+    }
+
+    /** @return false nếu mã giao dịch đã dùng: một lần chuyển tiền không trả được cho hai đơn */
+    private boolean markPaid(Order order, String transactionCode, String confirmedBy) {
         int inserted = jdbcTemplate.update("""
                 INSERT INTO payment_transactions (order_id, transaction_code, provider, amount, status, payload, paid_at)
                 VALUES (?, ?, 'BANK_TRANSFER', ?, 'SUCCESS', jsonb_build_object('confirmedBy', ?::text), CURRENT_TIMESTAMP)
                 ON CONFLICT (transaction_code) DO NOTHING
-                """, orderId, transactionCode.toUpperCase(Locale.ROOT), order.getFinalAmount(), admin.id().toString());
+                """, order.getId(), transactionCode.toUpperCase(Locale.ROOT), order.getFinalAmount(), confirmedBy);
         if (inserted == 0) {
-            throw new AppException(ErrorCode.CONFLICT, "Mã giao dịch này đã dùng để xác nhận một đơn khác");
+            return false;
         }
         order.setPaymentStatus(PaymentStatus.SUCCESS);
         if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
             order.setStatus(OrderStatus.PAID);
         }
-        log.info("Đơn {} đã nhận chuyển khoản, xác nhận bởi {}", order.getOrderNumber(), admin.id());
-        return buildFullOrderResponse(admin, order);
+        log.info("Đơn {} đã nhận chuyển khoản, xác nhận bởi {}", order.getOrderNumber(), confirmedBy);
+        return true;
     }
 
-    /** Ghi nhận đã trả lại tiền cho đơn bị hủy sau khi khách chuyển khoản. */
+    // shortcut: chỉ 50 xác nhận gần nhất, cần tìm theo mã đơn khi admin phải sửa đơn cũ hơn
+    @Transactional(readOnly = true)
+    public List<OrderResponse> getConfirmedTransfers(AuthenticatedUser admin) {
+        Map<UUID, String> codes = new LinkedHashMap<>();
+        jdbcTemplate.query("""
+                SELECT order_id, transaction_code FROM payment_transactions
+                WHERE provider = 'BANK_TRANSFER' AND status = 'SUCCESS' ORDER BY paid_at DESC LIMIT 50
+                """, rs -> {
+            codes.put(rs.getObject("order_id", UUID.class), rs.getString("transaction_code"));
+        });
+        Map<UUID, Order> orders = orderRepository.findAllById(codes.keySet()).stream()
+                .collect(Collectors.toMap(Order::getId, o -> o));
+        return codes.entrySet().stream().map(entry -> {
+            OrderResponse response = buildFullOrderResponse(admin, orders.get(entry.getKey()));
+            response.setBankTransactionCode(entry.getValue());
+            return response;
+        }).toList();
+    }
+
+    /** Gỡ xác nhận nhầm: đơn về lại chờ tiền, mã giao dịch được trả ra để dùng cho đúng đơn. */
     @Transactional
-    public OrderResponse confirmRefund(AuthenticatedUser admin, UUID orderId) {
+    public OrderResponse voidPayment(AuthenticatedUser admin, UUID orderId) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.SUCCESS
-                || order.getStatus() != OrderStatus.CANCELLED) {
-            throw new AppException(ErrorCode.CONFLICT, "Đơn này không cần hoàn tiền");
+        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.SUCCESS) {
+            throw new AppException(ErrorCode.CONFLICT, "Đơn này chưa được xác nhận chuyển khoản");
+        }
+        if (refundedAmount(orderId).signum() > 0) {
+            throw new AppException(ErrorCode.CONFLICT, "Đơn này đã hoàn tiền cho khách, không gỡ xác nhận được");
         }
         jdbcTemplate.update("""
                 UPDATE payment_transactions
-                SET status = 'REFUNDED',
-                    payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('refundedBy', ?::text, 'refundedAt', CURRENT_TIMESTAMP)
+                SET status = 'FAILED', transaction_code = 'VOID-' || id,
+                    payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object(
+                        'voidedCode', transaction_code, 'voidedBy', ?::text, 'voidedAt', CURRENT_TIMESTAMP)
                 WHERE order_id = ? AND status = 'SUCCESS'
                 """, admin.id().toString(), orderId);
-        order.setPaymentStatus(PaymentStatus.REFUNDED);
-        log.info("Đơn {} đã hoàn tiền, ghi nhận bởi {}", order.getOrderNumber(), admin.id());
+        order.setPaymentStatus(PaymentStatus.PENDING);
+        if (order.getStatus() == OrderStatus.PAID) {
+            order.setStatus(OrderStatus.PENDING_PAYMENT);
+        }
+        log.info("Đơn {} bị gỡ xác nhận chuyển khoản bởi {}", order.getOrderNumber(), admin.id());
         return buildFullOrderResponse(admin, order);
+    }
+
+    /** Ghi nhận đã trả lại tiền cho phần bị hủy (một shop hoặc cả đơn) sau khi khách chuyển khoản. */
+    @Transactional
+    public OrderResponse confirmRefund(AuthenticatedUser admin, UUID orderId, BigDecimal amount) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        BigDecimal due = order.getPaymentMethod() == PaymentMethod.BANK_TRANSFER && order.getPaymentStatus() == PaymentStatus.SUCCESS
+                ? refundDue(order, subOrderRepository.findByOrderId(orderId), refundedAmount(orderId))
+                : BigDecimal.ZERO;
+        if (due.signum() <= 0) {
+            throw new AppException(ErrorCode.CONFLICT, "Đơn này không cần hoàn tiền");
+        }
+        if (due.compareTo(amount) != 0) {
+            throw new AppException(ErrorCode.CONFLICT, "Số tiền cần hoàn vừa thay đổi, hãy tải lại rồi kiểm tra");
+        }
+        jdbcTemplate.update("""
+                INSERT INTO payment_transactions (order_id, transaction_code, provider, amount, status, payload, paid_at)
+                VALUES (?, ?, 'BANK_TRANSFER', ?, 'REFUNDED', jsonb_build_object('refundedBy', ?::text), CURRENT_TIMESTAMP)
+                """, orderId, "REFUND-" + UUID.randomUUID(), due, admin.id().toString());
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            order.setPaymentStatus(PaymentStatus.REFUNDED);
+        }
+        log.info("Đơn {} đã hoàn {} VND, ghi nhận bởi {}", order.getOrderNumber(), due, admin.id());
+        return buildFullOrderResponse(admin, order);
+    }
+
+    private BigDecimal refundedAmount(UUID orderId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'",
+                BigDecimal.class, orderId);
+    }
+
+    /** Tiền hàng và phí ship của các đơn con bị hủy, trừ phần đã hoàn. Hủy cả đơn thì hoàn đúng số khách đã trả. */
+    private static BigDecimal refundDue(Order order, List<SubOrder> subOrders, BigDecimal refunded) {
+        BigDecimal cancelled = order.getStatus() == OrderStatus.CANCELLED ? order.getFinalAmount()
+                : subOrders.stream().filter(s -> s.getStatus() == SubOrderStatus.CANCELLED)
+                        .map(s -> s.getSubtotal().add(s.getShippingFee())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return cancelled.subtract(refunded);
     }
 
     // ------------------------------------------------------------------ Đơn con (nhà cung cấp)
@@ -564,7 +660,15 @@ public class OrderService {
             }
             return response;
         }).collect(Collectors.toList());
-        return OrderResponse.fromEntity(order, subOrderResponses);
+        OrderResponse response = OrderResponse.fromEntity(order, subOrderResponses);
+        boolean paidByTransfer = order.getPaymentMethod() == PaymentMethod.BANK_TRANSFER
+                && order.getPaymentStatus() != PaymentStatus.PENDING;
+        if (paidByTransfer && subOrders.stream().anyMatch(s -> s.getStatus() == SubOrderStatus.CANCELLED)) {
+            BigDecimal refunded = refundedAmount(order.getId());
+            response.setRefundedAmount(refunded);
+            response.setRefundDue(refundDue(order, subOrders, refunded));
+        }
+        return response;
     }
 
     private SubOrderResponse fulfillmentView(SubOrder subOrder, Order order, Map<UUID, String> storeNames) {
