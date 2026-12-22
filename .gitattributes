@@ -1,0 +1,2 @@
+# cmd.exe cần CRLF, nếu là LF thì script có tiếng Việt sẽ chạy sai
+*.bat text eol=crlf
