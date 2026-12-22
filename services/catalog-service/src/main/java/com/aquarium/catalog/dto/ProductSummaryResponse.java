@@ -4,6 +4,7 @@ import com.aquarium.catalog.entity.ProductStatus;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -34,4 +35,7 @@ public class ProductSummaryResponse {
     private String defaultVariantSku;
     private BigDecimal price;
     private BigDecimal originalPrice;
+
+    /** Các biến thể đang bán để khách chọn, biến thể mặc định đứng đầu. */
+    private List<ProductVariantResponse> variants;
 }

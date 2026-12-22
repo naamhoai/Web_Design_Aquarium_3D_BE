@@ -1,5 +1,6 @@
 package com.aquarium.catalog.dto;
 
+import com.aquarium.catalog.entity.ProductVariant;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -20,4 +21,18 @@ public class ProductVariantResponse {
     private String dimensionsCm;
     private String attributes;
     private Boolean isActive;
+
+    public static ProductVariantResponse fromEntity(ProductVariant v) {
+        return ProductVariantResponse.builder()
+                .id(v.getId())
+                .sku(v.getSku())
+                .name(v.getName())
+                .price(v.getPrice())
+                .originalPrice(v.getOriginalPrice())
+                .weightGrams(v.getWeightGrams())
+                .dimensionsCm(v.getDimensionsCm())
+                .attributes(v.getAttributes())
+                .isActive(v.getIsActive())
+                .build();
+    }
 }

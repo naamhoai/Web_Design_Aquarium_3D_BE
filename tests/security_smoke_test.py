@@ -258,6 +258,12 @@ check("P5 other supplier cannot stop selling -> 404", s == 404, (s, msg(p)))
 s, _, p = call("POST", "/products", token=hcm_token,
                body={**new_product, "variant": {**new_product["variant"], "sku": "LED-CHIHIROS-C2"}})
 check("P6 cannot take over another shop's product SKU", s == 409, (s, msg(p)))
+s, _, p = call("POST", f"{product_path}/variants", token=hn_token, body={"sku": f"{test_sku}-2", "name": "Large", "price": 700000})
+check("P6a owner adds a variant", s in (200, 201), (s, msg(p)))
+s, _, p = call("GET", f"/products?keyword={test_sku}")
+listed = p["data"]["content"][0] if s == 200 and p["data"]["content"] else {}
+check("P6b public list offers every active variant, default first",
+      [v["sku"] for v in listed.get("variants", [])] == [test_sku, f"{test_sku}-2"], (s, listed.get("variants")))
 s, _, p = call("PATCH", f"{product_path}/toggle-active?active=false", token=hn_token)
 check("P7 owner stops selling", s == 200 and p["data"]["status"] == "ARCHIVED", (s, msg(p)))
 s, _, p = call("GET", product_path)
