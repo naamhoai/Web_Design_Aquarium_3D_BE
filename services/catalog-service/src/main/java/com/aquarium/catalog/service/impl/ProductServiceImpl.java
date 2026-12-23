@@ -10,6 +10,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,7 @@ public class ProductServiceImpl implements ProductService {
     private final ProductRepository productRepository;
     private final ProductVariantRepository productVariantRepository;
     private final ProductImageRepository productImageRepository;
+    private final JdbcTemplate jdbcTemplate;
 
     @Override
     @Transactional(readOnly = true)
@@ -81,12 +84,18 @@ public class ProductServiceImpl implements ProductService {
                 .or(() -> images.stream().findFirst())
                 .ifPresent(img -> thumbnails.put(productId, img.getImageUrl())));
 
+        Map<UUID, String> storeNames = new HashMap<>();
+        new NamedParameterJdbcTemplate(jdbcTemplate).query("SELECT id, store_name FROM suppliers WHERE id IN (:ids)",
+                Map.of("ids", products.stream().map(Product::getSupplierId).collect(Collectors.toSet())),
+                rs -> { storeNames.put(rs.getObject("id", UUID.class), rs.getString("store_name")); });
+
         return products.stream().map(product -> {
             List<ProductVariant> variants = variantsByProduct.getOrDefault(product.getId(), List.of());
             ProductVariant variant = variants.isEmpty() ? null : variants.get(0);
             return ProductSummaryResponse.builder()
                     .id(product.getId())
                     .supplierId(product.getSupplierId())
+                    .storeName(storeNames.get(product.getSupplierId()))
                     .categoryId(product.getCategoryId())
                     .name(product.getName())
                     .slug(product.getSlug())

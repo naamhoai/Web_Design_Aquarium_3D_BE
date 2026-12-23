@@ -128,6 +128,8 @@ s, _, p = call("GET", "/products/search?keyword=_")
 page = (p or {}).get("data", {}).get("page") or {}
 check("B4 LIKE wildcard escaped ('_' is literal, no product contains it)", s == 200 and page.get("totalElements") == 0, (s, page))
 check("B4b page serialized as stable DTO {content, page}", s == 200 and "pageable" not in p["data"] and {"size", "number", "totalElements", "totalPages"} <= page.keys(), (s, p and list(p.get("data", {}).keys())))
+s, _, p = call("GET", "/products?keyword=phan%20nen")
+check("B5 keyword without accents finds accented names", s == 200 and any("Phân Nền" in i["name"] for i in p["data"]["content"]), (s, msg(p)))
 
 # ---------------------------------------------------------------- C. CHECKOUT
 address = {"recipientName": "Nguyen Test", "phone": "0901234567", "addressLine": "1 Test Street, Ha Noi"}

@@ -15,6 +15,7 @@ import java.util.UUID;
 public class ProductSummaryResponse {
     private UUID id;
     private UUID supplierId;
+    private String storeName;
     private Integer categoryId;
     private String name;
     private String slug;

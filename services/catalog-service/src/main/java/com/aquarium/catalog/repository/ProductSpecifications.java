@@ -6,15 +6,22 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * Bộ lọc danh sách sản phẩm công khai. Dùng Criteria API thay cho JPQL có tham số null
  * (PostgreSQL không suy ra được kiểu của tham số chuỗi null trong "(:x IS NULL OR ...)").
  */
 public final class ProductSpecifications {
+
+    private static final String ACCENTED = "àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
+            + "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ";
+    private static final String UNACCENTED = "aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd"
+            + "AAAAAAAAAAAAAAAAAEEEEEEEEEEEIIIIIOOOOOOOOOOOOOOOOOUUUUUUUUUUUYYYYYD";
 
     private ProductSpecifications() {
     }
@@ -47,12 +54,18 @@ public final class ProductSpecifications {
                 predicates.add(cb.equal(root.get("supplierId"), filter.supplierId()));
             }
             if (filter.keyword() != null && !filter.keyword().isBlank()) {
+                String keyword = Normalizer.normalize(filter.keyword().trim(), Normalizer.Form.NFC);
+                // Gõ không dấu thì tìm bỏ dấu ("be ca" ra "Bể cá"); gõ có dấu thì so đúng dấu
+                boolean ignoreAccents = keyword.chars().noneMatch(c -> ACCENTED.indexOf(c) >= 0);
                 // Cả hai vế cùng qua LOWER() của DB để so khớp nhất quán với tiếng Việt có dấu
-                Expression<String> pattern = cb.lower(cb.literal("%" + escapeLike(filter.keyword().trim()) + "%"));
-                predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("name")), pattern, '\\'),
-                        cb.like(cb.lower(root.get("sku")), pattern, '\\'),
-                        cb.like(cb.lower(root.get("description")), pattern, '\\')));
+                Expression<String> pattern = cb.lower(cb.literal("%" + escapeLike(keyword) + "%"));
+                predicates.add(cb.or(Stream.of("name", "sku", "description").map(field -> {
+                    Expression<String> column = root.get(field);
+                    if (ignoreAccents) {
+                        column = cb.function("translate", String.class, column, cb.literal(ACCENTED), cb.literal(UNACCENTED));
+                    }
+                    return cb.like(cb.lower(column), pattern, '\\');
+                }).toArray(Predicate[]::new)));
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
