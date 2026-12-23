@@ -22,6 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -70,6 +73,9 @@ public class OrderService {
     /** Phí vận chuyển do server quyết định — client không thể tự đặt. */
     @Value("${order.shipping.flat-fee:50000}")
     private BigDecimal shippingFlatFee;
+
+    @Value("${order.payment.transfer-expiry:24h}")
+    private Duration transferExpiry;
 
     /** Một dòng hàng sau khi đã tra giá từ DB. */
     private static final class OrderLine {
@@ -362,6 +368,12 @@ public class OrderService {
             throw new AppException(ErrorCode.ORDER_CANNOT_CANCEL, "Đơn hàng đã được đóng gói hoặc bàn giao vận chuyển, không thể hủy");
         }
 
+        cancelAll(order, subOrders);
+        log.info("Đơn {} đã bị hủy bởi user {}", order.getOrderNumber(), user.id());
+        return buildFullOrderResponse(user, order);
+    }
+
+    private void cancelAll(Order order, List<SubOrder> subOrders) {
         for (SubOrder subOrder : subOrders) {
             if (subOrder.getStatus() != SubOrderStatus.CANCELLED) {
                 releaseReservations(orderItemRepository.findBySubOrderId(subOrder.getId()));
@@ -369,8 +381,35 @@ public class OrderService {
             }
         }
         order.setStatus(OrderStatus.CANCELLED);
-        log.info("Đơn {} đã bị hủy bởi user {}", order.getOrderNumber(), user.id());
-        return buildFullOrderResponse(user, order);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UUID> findOverdueTransferIds() {
+        return orderRepository.findUnpaidTransferIds(Instant.now().minus(transferExpiry));
+    }
+
+    /** Kiểm tra lại sau khi khóa: tiền có thể vừa về, hoặc admin vừa gỡ xác nhận nhầm nên hạn được tính lại. */
+    @Transactional
+    public void expireUnpaidOrder(UUID orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
+        Instant dueAt = order == null ? null : paymentDueAt(order);
+        if (dueAt == null || dueAt.isAfter(Instant.now())) {
+            return;
+        }
+        cancelAll(order, subOrderRepository.findByOrderId(orderId));
+        log.info("Đơn {} quá hạn chuyển khoản, đã tự hủy", order.getOrderNumber());
+    }
+
+    /** @return null nếu đơn không chờ chuyển khoản, hoặc hàng đã giao đi nên không tự hủy được */
+    private Instant paymentDueAt(Order order) {
+        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.PENDING
+                || !EnumSet.of(OrderStatus.PENDING_PAYMENT, OrderStatus.PROCESSING).contains(order.getStatus())) {
+            return null;
+        }
+        Timestamp voidedAt = jdbcTemplate.queryForObject(
+                "SELECT MAX((payload->>'voidedAt')::timestamptz) FROM payment_transactions WHERE order_id = ? AND status = 'FAILED'",
+                Timestamp.class, order.getId());
+        return (voidedAt == null ? order.getCreatedAt() : voidedAt.toInstant()).plus(transferExpiry);
     }
 
     // ------------------------------------------------------------------ Thanh toán chuyển khoản (admin)
@@ -387,8 +426,8 @@ public class OrderService {
     public OrderResponse confirmPayment(AuthenticatedUser admin, UUID orderId, String transactionCode) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.PENDING
-                || order.getStatus() == OrderStatus.CANCELLED) {
+        // Đơn đã hủy vẫn xác nhận được: tiền về muộn phải vào mục cần hoàn
+        if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.PENDING) {
             throw new AppException(ErrorCode.CONFLICT, "Đơn này không còn chờ xác nhận chuyển khoản");
         }
         if (!markPaid(order, transactionCode, admin.id().toString())) {
@@ -661,6 +700,7 @@ public class OrderService {
             return response;
         }).collect(Collectors.toList());
         OrderResponse response = OrderResponse.fromEntity(order, subOrderResponses);
+        response.setPaymentDueAt(paymentDueAt(order));
         boolean paidByTransfer = order.getPaymentMethod() == PaymentMethod.BANK_TRANSFER
                 && order.getPaymentStatus() != PaymentStatus.PENDING;
         if (paidByTransfer && subOrders.stream().anyMatch(s -> s.getStatus() == SubOrderStatus.CANCELLED)) {

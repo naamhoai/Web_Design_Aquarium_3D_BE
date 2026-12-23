@@ -36,6 +36,8 @@ order:
     # Phí vận chuyển do server quyết định (VND / đơn hàng)
     flat-fee: ${ORDER_SHIPPING_FLAT_FEE:50000}
   payment:
+    # Đơn chuyển khoản chưa trả tiền sau thời gian này sẽ tự hủy và trả hàng về kho
+    transfer-expiry: ${ORDER_TRANSFER_EXPIRY:24h}
     # Khóa bí mật HMAC của webhook SePay; để trống = tắt tự xác nhận chuyển khoản
     sepay-webhook-secret: ${SEPAY_WEBHOOK_SECRET:}
 

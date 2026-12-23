@@ -74,6 +74,10 @@ Mặc định tắt, admin xác nhận bằng tay. Để bật:
 Đơn chỉ được tự xác nhận khi nội dung chuyển khoản có mã đơn và **đúng số tiền**. Giao dịch không khớp được ghi vào
 log của order-service và để admin đối chiếu tay. Hoàn tiền luôn do admin tự chuyển rồi ghi nhận.
 
+### Tự hủy đơn chuyển khoản quá hạn
+Đơn chuyển khoản chưa có tiền sau `ORDER_TRANSFER_EXPIRY` (mặc định 24 giờ) sẽ tự hủy và trả hàng về kho.
+Tiền về muộn thì SePay hoặc admin vẫn ghi nhận được, đơn chuyển sang mục cần hoàn tiền.
+
 ### Việc cần làm khi triển khai thật
 - Đặt gateway sau reverse proxy HTTPS (nginx/Caddy), bật `RATE_LIMIT_TRUST_XFF=true` nếu proxy thêm `X-Forwarded-For`.
 - Đổi mật khẩu PostgreSQL (mật khẩu mặc định cũ từng nằm trong lịch sử git) và dùng `JWT_SECRET` riêng cho từng môi trường.

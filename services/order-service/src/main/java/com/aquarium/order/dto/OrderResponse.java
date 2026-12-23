@@ -34,6 +34,9 @@ public class OrderResponse {
     private Instant createdAt;
     private List<SubOrderResponse> subOrders;
 
+    /** Hạn trả tiền; chỉ điền cho đơn chuyển khoản đang chờ tiền, quá hạn thì đơn tự hủy. */
+    private Instant paymentDueAt;
+
     /** Chỉ điền cho đơn chuyển khoản đã nhận tiền mà có phần bị hủy. */
     private BigDecimal refundedAmount;
     private BigDecimal refundDue;

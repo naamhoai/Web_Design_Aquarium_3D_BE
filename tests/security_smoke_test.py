@@ -250,6 +250,7 @@ def transfer_order(*skus):
 
 
 paid, other = transfer_order(), transfer_order()
+check("D14b unpaid transfer order has a payment deadline", bool(paid.get("paymentDueAt")), paid.get("paymentDueAt"))
 pay_path, bank_ref = f"/orders/{paid['id']}/confirm-payment", f"SMOKE{int(time.time())}"
 for name, token in (("customer", cust_token), ("supplier", hn_token)):
     s, _, p = call("POST", pay_path, token=token, body={"transactionCode": bank_ref})
