@@ -590,6 +590,36 @@ inv = p["data"] if s == 200 else []
 check("I22 warehouse inventory includes product name + SKU", s == 200 and inv and all(i.get("productName") and i.get("sku") for i in inv), inv[:1])
 check("I23 design share URL points to the Studio route", d and (d.get("shareUrl") or "").startswith("/studio?design="), d and d.get("shareUrl"))
 
+# ---------------------------------------------------------------- J. SAU BÁN HÀNG
+s, _, p = call("POST", "/orders/checkout", token=cust_token, body={"items": [{"sku": "CFG-FISH-NEON", "quantity": 3}],
+      "paymentMethod": "COD", "shippingAddress": {"recipientName": "J", "phone": "0901234567", "addressLine": "1 J"}})
+j_order = p["data"]; j_sub = j_order["subOrders"][0]; j_item = j_sub["items"][0]
+def claim(token, qty=2, **extra):
+    return call("POST", "/orders/claims", token=token, body={"orderItemId": j_item["id"], "claimType": "DOA_LIVE_FISH",
+                "quantity": qty, "reason": "Cá chết khi mở bọc", "proofUrl": "https://example.com/v.mp4", **extra})
+s, _, p = claim(cust_token)
+check("J1 claim before delivery -> 409", s == 409, (s, msg(p)))
+for st in ["CONFIRMED", "PACKING", "SHIPPING", "DELIVERED"]:
+    s, _, p = call("PATCH", f"/sub-orders/{j_sub['id']}/status", token=hcm_token, body={"status": st})
+s, _, p = claim(hn_token)
+check("J2 claim on someone else's order -> 404", s == 404, (s, msg(p)))
+s, _, p = claim(cust_token, proofUrl="javascript:alert(1)")
+check("J3 non-https proof link rejected", s == 400, (s, msg(p)))
+s, _, p = claim(cust_token)
+j_claim = (p or {}).get("data") or {}
+check("J4 claim amount computed by server", s == 201 and j_claim["amount"] == j_item["price"] * 2, (s, j_claim))
+s, _, p = claim(cust_token)
+check("J5 claims cannot exceed purchased quantity", s == 409, (s, msg(p)))
+s, _, p = call("POST", f"/orders/claims/{j_claim['id']}/resolve", token=hn_token, body={"status": "APPROVED"})
+check("J6 other shop cannot resolve the claim -> 404", s == 404, (s, msg(p)))
+s, _, p = call("POST", f"/orders/claims/{j_claim['id']}/resolve", token=hcm_token, body={"status": "APPROVED"})
+check("J7 owning shop approves the claim", s == 200 and p["data"]["status"] == "APPROVED", (s, msg(p)))
+s, _, p = call("POST", f"/orders/claims/{j_claim['id']}/refund", token=hcm_token)
+check("J8 only admin records the refund", s == 403, (s, msg(p)))
+s, _, p = call("POST", f"/orders/claims/{j_claim['id']}/refund", token=admin_token)
+s2, _, _ = call("POST", f"/orders/claims/{j_claim['id']}/refund", token=admin_token)
+check("J9 refund recorded once", s == 200 and s2 == 409, (s, s2))
+
 # Gateway rate limit on auth endpoints (last: it throttles this IP for up to 60s)
 codes, retry, body_code = [], None, None
 for _ in range(30):

@@ -17,8 +17,8 @@ Backend microservices (Spring Boot 3.3 / Java 21) cho sàn thương mại điệ
 
 ## Chạy trên máy dev
 
-1. Tạo database `aquarium_db` và chạy lần lượt `database/01_schema.sql`, `02_seed_data.sql`, `03_security_and_configurator.sql` (xem [database/README.md](database/README.md)).
-   DB đã có từ phiên bản cũ: **chỉ cần chạy `03_security_and_configurator.sql`**.
+1. Tạo database `aquarium_db` và chạy lần lượt `database/01_schema.sql`, `02_seed_data.sql`, `03_security_and_configurator.sql`, `04_after_sales.sql` (xem [database/README.md](database/README.md)).
+   DB đã có từ phiên bản cũ: **chỉ cần chạy `03_security_and_configurator.sql` rồi `04_after_sales.sql`** (chạy lại nhiều lần được).
 2. Sao chép `.env.example` thành `.env`, điền `POSTGRES_PASSWORD` và `JWT_SECRET`.
    Cổng 8080 đã bị chiếm thì đổi `GATEWAY_PORT`, và đổi `VITE_API_BASE_URL` trong `.env` của frontend cho khớp.
 3. Clone repo frontend nằm cạnh repo này và chạy `npm install` trong đó.
@@ -92,7 +92,7 @@ Web_Design_Aquarium/
 ├── Web_Design_Aquarium_3D_FE/     # Frontend React 19 + Vite + React Three Fiber
 └── Web_Design_Aquarium_3D_BE/     # Repo này
     ├── services/                  # 7 service Spring Boot + common-core (Maven multi-module)
-    ├── database/                  # 01_schema.sql, 02_seed_data.sql, 03_security_and_configurator.sql
+    ├── database/                  # 01_schema.sql, 02_seed_data.sql, 03_security_and_configurator.sql, 04_after_sales.sql
     ├── tests/                     # security_smoke_test.py
     ├── docs/                      # use-cases.xlsx
     ├── docker-compose.yml         # Hạ tầng tùy chọn: PostgreSQL, Redis, Kafka, MinIO
@@ -114,7 +114,7 @@ Mỗi service quản lý độc lập nghiệp vụ của mình (Database-per-Se
 | **`catalog-service`** | `8083` | Cây danh mục, sản phẩm, biến thể SKU, thư viện ảnh | `categories`, `products`, `product_variants`, `product_images` |
 | **`aquarium-3d-service`** | `8084` | **Lõi 3D**: Bóc tách 6 tầng BOM, file GLB, tương thích sinh học cá, lưu phối cảnh | `product_boms`, `assets_3d`, `user_designs`, `biological_rules`, `species_compatibilities` |
 | **`inventory-service`** | `8085` | Tồn kho theo từng showroom, trừ kho, cách ly cá nhập, nhật ký cá chết | `inventory_items`, `inventory_movements`, `livestock_quarantines`, `mortality_logs` |
-| **`order-service`** | `8086` | Giỏ hàng, đơn hàng cha, **tách đơn theo từng shop**, shipper 2H, thợ lắp ráp | `carts`, `cart_items`, `orders`, `sub_orders`, `order_items`, `order_shipments`, `order_technician_services` |
+| **`order-service`** | `8086` | Giỏ hàng, đơn hàng cha, **tách đơn theo từng shop**, shipper 2H, thợ lắp ráp | `carts`, `cart_items`, `orders`, `sub_orders`, `order_items`, `order_shipments`, `order_technician_services`; tạm giữ thêm `payment_transactions`, `warranty_claims` cho tới khi tách service riêng |
 | **`payment-service`** *(dự kiến)* | `8087` | Cổng VNPAY/MoMo/COD, **giữ tiền ký quỹ Escrow** bảo vệ khách mua cá | `payment_transactions`, `escrow_wallets` |
 | **`warranty-service`** *(dự kiến)* | `8088` | **Bảo hành cá chết mở bọc DOA 2H**, bảo hành bể rò rỉ 5 năm, đánh giá sao | `product_reviews`, `supplier_reviews`, `warranty_claims`, `disputes` |
 | **`notification-service`** *(dự kiến)* | `8089` | Thông báo đơn hàng, còi báo DOA, WebSocket cập nhật trạng thái | *Lưu trữ tạm Redis / In-memory* |

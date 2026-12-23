@@ -31,7 +31,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
                     AND (SELECT COALESCE(SUM(s.subtotal + s.shipping_fee), 0) FROM sub_orders s
                          WHERE s.order_id = o.id AND s.status = 'CANCELLED')
                       > (SELECT COALESCE(SUM(t.amount), 0) FROM payment_transactions t
-                         WHERE t.order_id = o.id AND t.status = 'REFUNDED')))
+                         WHERE t.order_id = o.id AND t.status = 'REFUNDED' AND t.payload->>'claimId' IS NULL)))
             ORDER BY (o.payment_status = 'SUCCESS') DESC, (o.status = 'CANCELLED'), o.created_at DESC
             LIMIT 200
             """)

@@ -21,6 +21,7 @@ services:
       - ./database/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./database/02_seed_data.sql:/docker-entrypoint-initdb.d/02_seed_data.sql:ro
       - ./database/03_security_and_configurator.sql:/docker-entrypoint-initdb.d/03_security_and_configurator.sql:ro
+      - ./database/04_after_sales.sql:/docker-entrypoint-initdb.d/04_after_sales.sql:ro
     networks:
       - aquarium-network
     healthcheck:

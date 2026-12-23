@@ -55,4 +55,7 @@ public class SubOrder {
     @UpdateTimestamp
     @Column(name = "updated_at")
     private Instant updatedAt;
+
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
 }

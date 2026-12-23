@@ -503,7 +503,8 @@ public class OrderService {
         if (order.getPaymentMethod() != PaymentMethod.BANK_TRANSFER || order.getPaymentStatus() != PaymentStatus.SUCCESS) {
             throw new AppException(ErrorCode.CONFLICT, "Đơn này chưa được xác nhận chuyển khoản");
         }
-        if (refundedAmount(orderId).signum() > 0) {
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED')", Boolean.class, orderId))) {
             throw new AppException(ErrorCode.CONFLICT, "Đơn này đã hoàn tiền cho khách, không gỡ xác nhận được");
         }
         jdbcTemplate.update("""
@@ -546,9 +547,12 @@ public class OrderService {
         return buildFullOrderResponse(admin, order);
     }
 
+    /** Tiền đã hoàn cho phần bị hủy; tiền bồi thường khiếu nại tính riêng ở {@link WarrantyClaimService}. */
     private BigDecimal refundedAmount(UUID orderId) {
-        return jdbcTemplate.queryForObject(
-                "SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'",
+        return jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(amount), 0) FROM payment_transactions
+                WHERE order_id = ? AND status = 'REFUNDED' AND payload->>'claimId' IS NULL
+                """,
                 BigDecimal.class, orderId);
     }
 
@@ -612,6 +616,9 @@ public class OrderService {
         }
 
         subOrder.setStatus(target);
+        if (target == SubOrderStatus.DELIVERED) {
+            subOrder.setDeliveredAt(Instant.now());
+        }
         recomputeOrderStatus(order);
         log.info("Đơn con {} ({}) chuyển {} -> {} bởi {}", subOrderId, order.getOrderNumber(), current, target, user.id());
         return fulfillmentView(subOrder, order, supplierAccess.storeNames(List.of(subOrder.getSupplierId())));
