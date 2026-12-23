@@ -38,6 +38,7 @@ aquarium:
     public-endpoints:
       - GET /api/v1/suppliers/*
       - GET /api/v1/suppliers/*/warehouses
+      - GET /api/v1/suppliers/*/reviews
       - GET /api/v1/warehouses/*
     max-request-bytes: 32768
 

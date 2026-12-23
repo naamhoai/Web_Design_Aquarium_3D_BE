@@ -620,6 +620,20 @@ s, _, p = call("POST", f"/orders/claims/{j_claim['id']}/refund", token=admin_tok
 s2, _, _ = call("POST", f"/orders/claims/{j_claim['id']}/refund", token=admin_token)
 check("J9 refund recorded once", s == 200 and s2 == 409, (s, s2))
 
+s, _, p = call("PUT", f"/orders/items/{j_item['id']}/review", token=hn_token, body={"rating": 1})
+check("J10 cannot review someone else's purchase -> 404", s == 404, (s, msg(p)))
+s, _, p = call("PUT", f"/orders/items/{j_item['id']}/review", token=cust_token, body={"rating": 9})
+check("J11 rating outside 1-5 rejected", s == 400, (s, msg(p)))
+s, _, p = call("PUT", f"/orders/items/{j_item['id']}/review", token=cust_token, body={"rating": 4, "comment": "Cá khỏe"})
+s2, _, p2 = call("GET", "/products?keyword=CFG-FISH-NEON")
+j_prod = p2["data"]["content"][0]
+check("J12 review updates product rating and count", s == 200 and j_prod["rating"] == 4 and j_prod["reviewCount"] == 1, (s, j_prod.get("rating")))
+s, _, p = call("GET", f"/products/{j_prod['id']}/reviews")
+check("J13 public reviews expose no personal data", s == 200 and set(p["data"][0]) == {"rating", "comment", "author", "createdAt"} and " " not in p["data"][0]["author"], (s, p and p["data"]))
+s, _, p = call("PUT", f"/orders/shops/{j_sub['id']}/review", token=cust_token, body={"rating": 5})
+s2, _, p2 = call("GET", f"/suppliers/{j_sub['supplierId']}/reviews")
+check("J14 shop review is public", s == 200 and s2 == 200 and len(p2["data"]) == 1, (s, s2))
+
 # Gateway rate limit on auth endpoints (last: it throttles this IP for up to 60s)
 codes, retry, body_code = [], None, None
 for _ in range(30):

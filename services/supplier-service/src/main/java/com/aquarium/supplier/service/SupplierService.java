@@ -1,5 +1,6 @@
 package com.aquarium.supplier.service;
 
+import com.aquarium.common.dto.ReviewResponse;
 import com.aquarium.common.exception.AppException;
 import com.aquarium.common.exception.ErrorCode;
 import com.aquarium.common.security.AuthenticatedUser;
@@ -29,6 +30,17 @@ public class SupplierService {
 
     private final SupplierRepository supplierRepository;
     private final JdbcTemplate jdbcTemplate;
+
+    // shortcut: 50 đánh giá mới nhất, cần phân trang khi shop có nhiều hơn
+    @Transactional(readOnly = true)
+    public List<ReviewResponse> getReviews(UUID supplierId) {
+        return jdbcTemplate.query("""
+                SELECT r.rating, r.comment, regexp_replace(TRIM(u.full_name), '^.*\\s', '') AS author, r.created_at
+                FROM supplier_reviews r JOIN users u ON u.id = r.user_id
+                WHERE r.supplier_id = ? ORDER BY r.created_at DESC LIMIT 50
+                """, (rs, n) -> new ReviewResponse(rs.getInt("rating"), rs.getString("comment"), rs.getString("author"),
+                rs.getTimestamp("created_at").toInstant()), supplierId);
+    }
 
     @Transactional
     public SupplierResponse registerSupplier(AuthenticatedUser user, RegisterSupplierRequest request) {

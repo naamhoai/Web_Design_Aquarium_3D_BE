@@ -16,6 +16,8 @@ public class ProductSummaryResponse {
     private UUID id;
     private UUID supplierId;
     private String storeName;
+    private BigDecimal storeRating;
+    private Integer storeReviewCount;
     private Integer categoryId;
     private String name;
     private String slug;
@@ -29,6 +31,7 @@ public class ProductSummaryResponse {
     private ProductStatus status;
     private Integer totalSales;
     private BigDecimal rating;
+    private Integer reviewCount;
     private String thumbnailUrl;
 
     /** Biến thể mặc định — frontend dùng SKU này để đặt hàng; giá thật do server tính lại khi checkout. */

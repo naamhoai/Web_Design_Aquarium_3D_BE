@@ -4,6 +4,7 @@ import com.aquarium.catalog.dto.*;
 import com.aquarium.catalog.entity.*;
 import com.aquarium.catalog.repository.*;
 import com.aquarium.catalog.service.ProductService;
+import com.aquarium.common.dto.ReviewResponse;
 import com.aquarium.common.exception.AppException;
 import com.aquarium.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -63,6 +65,21 @@ public class ProductServiceImpl implements ProductService {
         return buildProductDetail(product);
     }
 
+    // shortcut: 50 đánh giá mới nhất, cần phân trang khi sản phẩm có nhiều hơn
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReviewResponse> getReviews(UUID productId) {
+        return jdbcTemplate.query("""
+                SELECT r.rating, r.comment, regexp_replace(TRIM(u.full_name), '^.*\\s', '') AS author, r.created_at
+                FROM product_reviews r JOIN users u ON u.id = r.user_id
+                WHERE r.product_id = ? ORDER BY r.created_at DESC LIMIT 50
+                """, (rs, n) -> new ReviewResponse(rs.getInt("rating"), rs.getString("comment"), rs.getString("author"),
+                rs.getTimestamp("created_at").toInstant()), productId);
+    }
+
+    private record Store(String name, BigDecimal rating, int reviewCount) {
+    }
+
     /** Nạp biến thể & ảnh theo lô (tránh N+1 query) rồi ghép vào từng sản phẩm. */
     private List<ProductSummaryResponse> mapSummaries(List<Product> products) {
         if (products.isEmpty()) {
@@ -84,18 +101,25 @@ public class ProductServiceImpl implements ProductService {
                 .or(() -> images.stream().findFirst())
                 .ifPresent(img -> thumbnails.put(productId, img.getImageUrl())));
 
-        Map<UUID, String> storeNames = new HashMap<>();
-        new NamedParameterJdbcTemplate(jdbcTemplate).query("SELECT id, store_name FROM suppliers WHERE id IN (:ids)",
+        NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(jdbcTemplate);
+        Map<UUID, Store> stores = new HashMap<>();
+        namedJdbc.query("SELECT id, store_name, rating, review_count FROM suppliers WHERE id IN (:ids)",
                 Map.of("ids", products.stream().map(Product::getSupplierId).collect(Collectors.toSet())),
-                rs -> { storeNames.put(rs.getObject("id", UUID.class), rs.getString("store_name")); });
+                rs -> { stores.put(rs.getObject("id", UUID.class), new Store(rs.getString("store_name"), rs.getBigDecimal("rating"), rs.getInt("review_count"))); });
+        Map<UUID, Integer> reviewCounts = new HashMap<>();
+        namedJdbc.query("SELECT product_id, COUNT(*) AS total FROM product_reviews WHERE product_id IN (:ids) GROUP BY product_id", Map.of("ids", ids),
+                rs -> { reviewCounts.put(rs.getObject("product_id", UUID.class), rs.getInt("total")); });
 
         return products.stream().map(product -> {
             List<ProductVariant> variants = variantsByProduct.getOrDefault(product.getId(), List.of());
             ProductVariant variant = variants.isEmpty() ? null : variants.get(0);
+            Store store = stores.get(product.getSupplierId());
             return ProductSummaryResponse.builder()
                     .id(product.getId())
                     .supplierId(product.getSupplierId())
-                    .storeName(storeNames.get(product.getSupplierId()))
+                    .storeName(store.name())
+                    .storeRating(store.rating())
+                    .storeReviewCount(store.reviewCount())
                     .categoryId(product.getCategoryId())
                     .name(product.getName())
                     .slug(product.getSlug())
@@ -109,6 +133,7 @@ public class ProductServiceImpl implements ProductService {
                     .status(product.getStatus())
                     .totalSales(product.getTotalSales())
                     .rating(product.getRating())
+                    .reviewCount(reviewCounts.getOrDefault(product.getId(), 0))
                     .thumbnailUrl(thumbnails.get(product.getId()))
                     .defaultVariantId(variant != null ? variant.getId() : null)
                     .defaultVariantSku(variant != null ? variant.getSku() : null)

@@ -13,3 +13,7 @@ DO $$ BEGIN
 EXCEPTION
     WHEN duplicate_column THEN null;
 END $$;
+
+-- 2. Mỗi khách chỉ có một đánh giá cho mỗi shop, đánh giá lại là sửa bài cũ
+CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_reviews_supplier_user ON supplier_reviews(supplier_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_product_reviews_product ON product_reviews(product_id, created_at DESC);

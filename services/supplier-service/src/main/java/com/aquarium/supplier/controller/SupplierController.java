@@ -1,6 +1,7 @@
 package com.aquarium.supplier.controller;
 
 import com.aquarium.common.dto.ApiResponse;
+import com.aquarium.common.dto.ReviewResponse;
 import com.aquarium.common.security.AuthenticatedUser;
 import com.aquarium.supplier.dto.RegisterSupplierRequest;
 import com.aquarium.supplier.dto.SupplierResponse;
@@ -51,6 +52,12 @@ public class SupplierController {
     public ApiResponse<SupplierResponse> getSupplier(@PathVariable String idOrSlug,
                                                      @AuthenticationPrincipal AuthenticatedUser viewer) {
         return ApiResponse.success(supplierService.getSupplierByIdOrSlug(idOrSlug, viewer));
+    }
+
+    @GetMapping("/{id}/reviews")
+    @Operation(summary = "Đánh giá mới nhất của shop")
+    public ApiResponse<List<ReviewResponse>> getReviews(@PathVariable UUID id) {
+        return ApiResponse.success(supplierService.getReviews(id));
     }
 
     @PutMapping("/{id}")

@@ -5,6 +5,7 @@ import com.aquarium.catalog.dto.ProductDetailResponse;
 import com.aquarium.catalog.dto.ProductSummaryResponse;
 import com.aquarium.catalog.service.ProductService;
 import com.aquarium.common.dto.ApiResponse;
+import com.aquarium.common.dto.ReviewResponse;
 import com.aquarium.common.exception.AppException;
 import com.aquarium.common.exception.ErrorCode;
 import io.swagger.v3.oas.annotations.Operation;
@@ -87,6 +88,12 @@ public class ProductController {
     @Operation(summary = "Lấy tất cả các bộ combo bể thủy sinh nguyên set hỗ trợ phối cảnh 3D")
     public ResponseEntity<ApiResponse<List<ProductSummaryResponse>>> get3dCombos() {
         return ResponseEntity.ok(ApiResponse.success(productService.get3dCombos()));
+    }
+
+    @GetMapping("/{id}/reviews")
+    @Operation(summary = "Đánh giá mới nhất của sản phẩm")
+    public ResponseEntity<ApiResponse<List<ReviewResponse>>> getReviews(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.success(productService.getReviews(id)));
     }
 
     @GetMapping("/{idOrSlug}")
