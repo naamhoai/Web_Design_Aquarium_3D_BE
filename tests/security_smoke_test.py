@@ -634,6 +634,14 @@ s, _, p = call("PUT", f"/orders/shops/{j_sub['id']}/review", token=cust_token, b
 s2, _, p2 = call("GET", f"/suppliers/{j_sub['supplierId']}/reviews")
 check("J14 shop review is public", s == 200 and s2 == 200 and len(p2["data"]) == 1, (s, s2))
 
+s, _, p = call("GET", "/orders/notifications", token=hcm_token)
+notes = p["data"] if s == 200 else []
+check("J15 shop is notified about orders and claims", any(j_order["orderNumber"] in n["message"] and "khiếu nại" in n["message"] for n in notes), len(notes))
+s, _, p = call("GET", "/orders/notifications", token=hn_token)
+check("J16 other shop does not see them", s == 200 and not any(j_order["orderNumber"] in n["message"] for n in p["data"]), s)
+s, _, p = call("GET", "/orders/notifications")
+check("J17 notifications require login", s == 401, s)
+
 # Gateway rate limit on auth endpoints (last: it throttles this IP for up to 60s)
 codes, retry, body_code = [], None, None
 for _ in range(30):

@@ -46,22 +46,24 @@ public class WarrantyClaimService {
 
     private final JdbcTemplate jdbcTemplate;
     private final SupplierAccess supplierAccess;
+    private final NotificationService notifications;
 
-    private record Item(int quantity, boolean livestock, boolean fragileGlass, Instant deliveredAt) {
+    private record Item(UUID supplierId, int quantity, boolean livestock, boolean fragileGlass, Instant deliveredAt) {
     }
 
-    private record Claim(UUID orderId, UUID supplierId, ClaimStatus status, boolean paid) {
+    private record Claim(UUID userId, UUID orderId, UUID supplierId, ClaimStatus status, boolean paid) {
     }
 
     @Transactional
     public ClaimResponse create(AuthenticatedUser user, CreateClaimRequest request) {
         // Khóa dòng hàng để hai yêu cầu cùng lúc không vượt quá số lượng đã mua
         Item item = jdbcTemplate.query("""
-                SELECT i.quantity, i.is_livestock, i.is_fragile_glass,
+                SELECT s.supplier_id, i.quantity, i.is_livestock, i.is_fragile_glass,
                        CASE WHEN s.status IN ('DELIVERED', 'COMPLETED', 'DISPUTED') THEN s.delivered_at END AS delivered_at
                 FROM order_items i JOIN sub_orders s ON s.id = i.sub_order_id JOIN orders o ON o.id = s.order_id
                 WHERE i.id = ? AND o.user_id = ? FOR UPDATE OF i
-                """, (rs, n) -> new Item(rs.getInt("quantity"), rs.getBoolean("is_livestock"), rs.getBoolean("is_fragile_glass"),
+                """, (rs, n) -> new Item(rs.getObject("supplier_id", UUID.class), rs.getInt("quantity"),
+                rs.getBoolean("is_livestock"), rs.getBoolean("is_fragile_glass"),
                 rs.getTimestamp("delivered_at") == null ? null : rs.getTimestamp("delivered_at").toInstant()),
                 request.getOrderItemId(), user.id()).stream().findFirst()
                 .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy sản phẩm trong đơn hàng của bạn"));
@@ -91,7 +93,10 @@ public class WarrantyClaimService {
                 """, UUID.class, request.getOrderItemId(), user.id(), type.name(), request.getProofUrl(),
                 request.getQuantity(), request.getReason().trim());
         log.info("Khách {} gửi khiếu nại {} loại {}", user.id(), id, type);
-        return find(id, false);
+        ClaimResponse response = find(id, false);
+        notifications.toShop(item.supplierId(), "Khách khiếu nại " + response.quantity() + " " + response.productName()
+                + " của đơn " + response.orderNumber() + ".");
+        return response;
     }
 
     @Transactional(readOnly = true)
@@ -134,7 +139,14 @@ public class WarrantyClaimService {
                 WHERE id = ?
                 """, target.name(), notes, user.id(), claimId);
         log.info("Khiếu nại {} được xử lý: {} bởi {}", claimId, target, user.id());
-        return find(claimId, true);
+        ClaimResponse response = find(claimId, true);
+        String result = switch (target) {
+            case APPROVED -> "được duyệt, sàn sẽ hoàn " + OrderService.vnd(response.amount()) + ".";
+            case REPLACED -> "được duyệt, shop sẽ gửi hàng thay thế.";
+            default -> "bị từ chối: " + notes;
+        };
+        notifications.toCustomer(claim.userId(), "Khiếu nại đơn " + response.orderNumber() + " " + result);
+        return response;
     }
 
     /** Ghi nhận admin đã chuyển trả tiền cho khiếu nại được duyệt. */
@@ -155,17 +167,19 @@ public class WarrantyClaimService {
                 """, claim.orderId(), admin.id().toString(), claimId);
         jdbcTemplate.update("UPDATE warranty_claims SET status = 'REFUNDED' WHERE id = ?", claimId);
         log.info("Khiếu nại {} đã hoàn tiền, ghi nhận bởi {}", claimId, admin.id());
-        return find(claimId, true);
+        ClaimResponse response = find(claimId, true);
+        notifications.toCustomer(claim.userId(), "Đã hoàn " + OrderService.vnd(response.amount()) + " cho khiếu nại đơn " + response.orderNumber() + ".");
+        return response;
     }
 
     /** Khóa đơn cha cùng khiếu nại: gỡ xác nhận chuyển khoản không chen vào giữa lúc ghi hoàn tiền. */
     private Claim lock(UUID claimId) {
         return jdbcTemplate.query("""
-                SELECT o.id AS order_id, s.supplier_id, c.status, (o.payment_method = 'COD' OR o.payment_status = 'SUCCESS') AS paid
+                SELECT c.user_id, o.id AS order_id, s.supplier_id, c.status, (o.payment_method = 'COD' OR o.payment_status = 'SUCCESS') AS paid
                 FROM warranty_claims c JOIN order_items i ON i.id = c.order_item_id
                 JOIN sub_orders s ON s.id = i.sub_order_id JOIN orders o ON o.id = s.order_id
                 WHERE c.id = ? FOR UPDATE OF o, c
-                """, (rs, n) -> new Claim(rs.getObject("order_id", UUID.class), rs.getObject("supplier_id", UUID.class),
+                """, (rs, n) -> new Claim(rs.getObject("user_id", UUID.class), rs.getObject("order_id", UUID.class), rs.getObject("supplier_id", UUID.class),
                 ClaimStatus.valueOf(rs.getString("status")), rs.getBoolean("paid")), claimId)
                 .stream().findFirst().orElseThrow(WarrantyClaimService::notFound);
     }

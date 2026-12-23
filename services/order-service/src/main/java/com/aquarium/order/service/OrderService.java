@@ -67,6 +67,7 @@ public class OrderService {
     private final CatalogLookup catalogLookup;
     private final InventoryAllocator inventoryAllocator;
     private final SupplierAccess supplierAccess;
+    private final NotificationService notifications;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
 
@@ -145,15 +146,13 @@ public class OrderService {
         BigDecimal perVendorShipping = shippingFee.divide(BigDecimal.valueOf(vendorCount), 0, RoundingMode.DOWN);
         BigDecimal shippingRemainder = shippingFee.subtract(perVendorShipping.multiply(BigDecimal.valueOf(vendorCount)));
 
-        List<SubOrderResponse> subOrderResponses = new ArrayList<>();
         boolean first = true;
         for (Map.Entry<UUID, List<OrderLine>> entry : bySupplier.entrySet()) {
             List<OrderLine> supplierLines = entry.getValue();
-            VariantInfo sample = supplierLines.get(0).info;
             BigDecimal subtotal = supplierLines.stream().map(OrderLine::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal vendorShipping = first ? perVendorShipping.add(shippingRemainder) : perVendorShipping;
             first = false;
-            BigDecimal commission = subtotal.multiply(sample.commissionRate()).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            BigDecimal commission = subtotal.multiply(supplierLines.get(0).info.commissionRate()).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
             BigDecimal payout = subtotal.subtract(commission).add(vendorShipping);
 
             SubOrder subOrder = subOrderRepository.save(SubOrder.builder()
@@ -166,9 +165,8 @@ public class OrderService {
                     .status(SubOrderStatus.PENDING)
                     .build());
 
-            List<OrderItemResponse> itemResponses = new ArrayList<>();
             for (OrderLine line : supplierLines) {
-                OrderItem saved = orderItemRepository.save(OrderItem.builder()
+                orderItemRepository.save(OrderItem.builder()
                         .subOrderId(subOrder.getId())
                         .productVariantId(line.info.variantId())
                         .productName(line.info.productName())
@@ -181,19 +179,18 @@ public class OrderService {
                         .isFragileGlass(line.info.fragileGlass())
                         .warehouseId(line.warehouseId)
                         .build());
-                itemResponses.add(OrderItemResponse.fromEntity(saved));
             }
-            SubOrderResponse response = SubOrderResponse.fromEntity(subOrder, itemResponses);
-            response.setStoreName(sample.storeName());
-            subOrderResponses.add(response);
         }
 
         if (fromCart) {
             cartRepository.findByUserId(user.id()).ifPresent(cart -> cartItemRepository.deleteByCartId(cart.getId()));
         }
 
+        bySupplier.keySet().forEach(supplierId -> notifications.toShop(supplierId, "Đơn mới " + order.getOrderNumber()
+                + (order.getPaymentMethod() == PaymentMethod.BANK_TRANSFER ? ", khách đang chuyển khoản." : ", thu tiền khi giao.")));
         log.info("Tạo đơn {} cho user {}: {} nhà cung cấp, tổng {}", order.getOrderNumber(), user.id(), vendorCount, finalAmount);
-        return OrderResponse.fromEntity(order, subOrderResponses);
+        orderRepository.flush(); // để có createdAt, mốc tính hạn chuyển khoản
+        return buildFullOrderResponse(user, order);
     }
 
     // ------------------------------------------------------------------ Báo giá (không tạo đơn)
@@ -368,16 +365,20 @@ public class OrderService {
             throw new AppException(ErrorCode.ORDER_CANNOT_CANCEL, "Đơn hàng đã được đóng gói hoặc bàn giao vận chuyển, không thể hủy");
         }
 
-        cancelAll(order, subOrders);
+        cancelAll(order, subOrders, "Đơn " + order.getOrderNumber() + " đã bị hủy, đừng giao hàng.");
+        if (!order.getUserId().equals(user.id())) {
+            notifications.toCustomer(order.getUserId(), "Đơn " + order.getOrderNumber() + " đã bị sàn hủy.");
+        }
         log.info("Đơn {} đã bị hủy bởi user {}", order.getOrderNumber(), user.id());
         return buildFullOrderResponse(user, order);
     }
 
-    private void cancelAll(Order order, List<SubOrder> subOrders) {
+    private void cancelAll(Order order, List<SubOrder> subOrders, String shopMessage) {
         for (SubOrder subOrder : subOrders) {
             if (subOrder.getStatus() != SubOrderStatus.CANCELLED) {
                 releaseReservations(orderItemRepository.findBySubOrderId(subOrder.getId()));
                 subOrder.setStatus(SubOrderStatus.CANCELLED);
+                notifications.toShop(subOrder.getSupplierId(), shopMessage);
             }
         }
         order.setStatus(OrderStatus.CANCELLED);
@@ -396,7 +397,9 @@ public class OrderService {
         if (dueAt == null || dueAt.isAfter(Instant.now())) {
             return;
         }
-        cancelAll(order, subOrderRepository.findByOrderId(orderId));
+        cancelAll(order, subOrderRepository.findByOrderId(orderId),
+                "Đơn " + order.getOrderNumber() + " tự hủy vì khách chưa chuyển khoản, đừng giao hàng.");
+        notifications.toCustomer(order.getUserId(), "Đơn " + order.getOrderNumber() + " đã tự hủy vì quá hạn chuyển khoản.");
         log.info("Đơn {} quá hạn chuyển khoản, đã tự hủy", order.getOrderNumber());
     }
 
@@ -472,6 +475,13 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
             order.setStatus(OrderStatus.PAID);
         }
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            notifications.toCustomer(order.getUserId(), "Đã nhận tiền của đơn " + order.getOrderNumber() + " sau khi đơn bị hủy, sàn sẽ hoàn lại cho bạn.");
+        } else {
+            notifications.toCustomer(order.getUserId(), "Đã nhận tiền chuyển khoản của đơn " + order.getOrderNumber() + ".");
+            subOrderRepository.findByOrderId(order.getId()).stream().filter(s -> s.getStatus() != SubOrderStatus.CANCELLED)
+                    .forEach(s -> notifications.toShop(s.getSupplierId(), "Đơn " + order.getOrderNumber() + " đã nhận tiền, có thể giao hàng."));
+        }
         log.info("Đơn {} đã nhận chuyển khoản, xác nhận bởi {}", order.getOrderNumber(), confirmedBy);
         return true;
     }
@@ -518,6 +528,11 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.PAID) {
             order.setStatus(OrderStatus.PENDING_PAYMENT);
         }
+        if (order.getStatus() != OrderStatus.CANCELLED) {
+            notifications.toCustomer(order.getUserId(), "Đơn " + order.getOrderNumber() + " chưa nhận được tiền, xác nhận trước đó là nhầm.");
+            subOrderRepository.findByOrderId(orderId).stream().filter(s -> s.getStatus() != SubOrderStatus.CANCELLED)
+                    .forEach(s -> notifications.toShop(s.getSupplierId(), "Đơn " + order.getOrderNumber() + " chưa nhận được tiền, xác nhận trước đó là nhầm."));
+        }
         log.info("Đơn {} bị gỡ xác nhận chuyển khoản bởi {}", order.getOrderNumber(), admin.id());
         return buildFullOrderResponse(admin, order);
     }
@@ -543,6 +558,7 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.CANCELLED) {
             order.setPaymentStatus(PaymentStatus.REFUNDED);
         }
+        notifications.toCustomer(order.getUserId(), "Đã hoàn " + vnd(due) + " cho phần bị hủy của đơn " + order.getOrderNumber() + ".");
         log.info("Đơn {} đã hoàn {} VND, ghi nhận bởi {}", order.getOrderNumber(), due, admin.id());
         return buildFullOrderResponse(admin, order);
     }
@@ -620,6 +636,17 @@ public class OrderService {
             subOrder.setDeliveredAt(Instant.now());
         }
         recomputeOrderStatus(order);
+        String storeName = supplierAccess.storeNames(List.of(subOrder.getSupplierId())).get(subOrder.getSupplierId());
+        String news = switch (target) {
+            case SHIPPING -> " đang giao đơn ";
+            case DELIVERED -> " đã giao đơn ";
+            case CANCELLED -> " đã hủy phần hàng của mình trong đơn ";
+            default -> null;
+        };
+        if (news != null) {
+            notifications.toCustomer(order.getUserId(), storeName + news + order.getOrderNumber() + "."
+                    + (target == SubOrderStatus.DELIVERED ? " Kiểm tra ngay, cá chết phải báo trong thời hạn khiếu nại." : ""));
+        }
         log.info("Đơn con {} ({}) chuyển {} -> {} bởi {}", subOrderId, order.getOrderNumber(), current, target, user.id());
         return fulfillmentView(subOrder, order, supplierAccess.storeNames(List.of(subOrder.getSupplierId())));
     }
@@ -730,6 +757,10 @@ public class OrderService {
             response.setPaymentStatus(order.getPaymentStatus());
         }
         return response;
+    }
+
+    static String vnd(BigDecimal amount) {
+        return String.format(Locale.GERMANY, "%,.0f₫", amount);
     }
 
     private static void addPayout(SubOrderResponse response, SubOrder subOrder) {
