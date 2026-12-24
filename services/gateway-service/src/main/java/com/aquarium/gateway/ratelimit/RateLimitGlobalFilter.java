@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Giới hạn tần suất request theo IP (fixed window, lưu trong bộ nhớ) — không cần Redis.
  * Hai tầng: giới hạn chung cho mọi API và giới hạn chặt cho endpoint đăng nhập/đăng ký/làm mới token.
  * Trả 429 kèm header Retry-After.
+ * Đồng thời ghi IP đã xác định vào X-Forwarded-For (chỉ một giá trị) để service phía sau
+ * đếm đăng nhập sai theo đúng IP đó, kể cả khi có reverse proxy đứng trước gateway.
  */
 @Component
 public class RateLimitGlobalFilter implements GlobalFilter, Ordered {
@@ -53,7 +55,11 @@ public class RateLimitGlobalFilter implements GlobalFilter, Ordered {
     }
 
     @Override
-    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+    public Mono<Void> filter(ServerWebExchange original, GatewayFilterChain chain) {
+        String ip = clientIp(original.getRequest());
+        ServerWebExchange exchange = original.mutate()
+                .request(r -> r.headers(h -> h.set("X-Forwarded-For", ip)))
+                .build();
         if (!properties.isEnabled()) {
             return chain.filter(exchange);
         }
@@ -63,7 +69,6 @@ public class RateLimitGlobalFilter implements GlobalFilter, Ordered {
         }
 
         long now = System.currentTimeMillis();
-        String ip = clientIp(request);
         long retryAfter = consume("all:" + ip, properties.getDefaultLimit(), properties.getDefaultWindow(), now);
         if (retryAfter < 0 && properties.getAuthPaths().contains(request.getPath().value())) {
             retryAfter = consume("auth:" + ip, properties.getAuthLimit(), properties.getAuthWindow(), now);

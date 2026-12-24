@@ -54,8 +54,10 @@ public class OrderService {
             SubOrderStatus.PACKING, EnumSet.of(SubOrderStatus.SHIPPING),
             SubOrderStatus.SHIPPING, EnumSet.of(SubOrderStatus.DELIVERED));
 
-    /** Chuyển trạng thái chỉ admin được thực hiện (hoàn tất / tranh chấp). */
+    /** Chuyển trạng thái chỉ admin được thực hiện (hoàn tất / tranh chấp / hủy khi shop không giao được hoặc khách không nhận). */
     private static final Map<SubOrderStatus, Set<SubOrderStatus>> ADMIN_EXTRA_TRANSITIONS = Map.of(
+            SubOrderStatus.PACKING, EnumSet.of(SubOrderStatus.CANCELLED),
+            SubOrderStatus.SHIPPING, EnumSet.of(SubOrderStatus.CANCELLED),
             SubOrderStatus.DELIVERED, EnumSet.of(SubOrderStatus.COMPLETED, SubOrderStatus.DISPUTED),
             SubOrderStatus.DISPUTED, EnumSet.of(SubOrderStatus.COMPLETED));
 
@@ -113,7 +115,8 @@ public class OrderService {
         }
 
         // 1. Giữ hàng trong kho (nguyên tử). Thiếu hàng => ném lỗi, toàn bộ transaction hoàn tác.
-        for (OrderLine line : lines.values()) {
+        // Luôn khóa kho theo thứ tự variantId: hai đơn trùng món nhưng ngược thứ tự sẽ không chờ nhau (deadlock)
+        for (OrderLine line : lines.values().stream().sorted(Comparator.comparing(l -> l.info.variantId())).toList()) {
             line.warehouseId = inventoryAllocator.reserve(
                     line.info.variantId(), line.info.supplierId(), line.quantity, line.info.productName());
         }
@@ -374,13 +377,15 @@ public class OrderService {
     }
 
     private void cancelAll(Order order, List<SubOrder> subOrders, String shopMessage) {
+        List<OrderItem> toRelease = new ArrayList<>();
         for (SubOrder subOrder : subOrders) {
             if (subOrder.getStatus() != SubOrderStatus.CANCELLED) {
-                releaseReservations(orderItemRepository.findBySubOrderId(subOrder.getId()));
+                toRelease.addAll(orderItemRepository.findBySubOrderId(subOrder.getId()));
                 subOrder.setStatus(SubOrderStatus.CANCELLED);
                 notifications.toShop(subOrder.getSupplierId(), shopMessage);
             }
         }
+        releaseReservations(toRelease);
         order.setStatus(OrderStatus.CANCELLED);
     }
 
@@ -621,9 +626,12 @@ public class OrderService {
 
         List<OrderItem> items = orderItemRepository.findBySubOrderId(subOrder.getId());
         if (target == SubOrderStatus.CANCELLED) {
-            releaseReservations(items);
+            // Đang giao thì hàng đã xuất kho: shop tự nhập lại số hàng còn bán được
+            if (current != SubOrderStatus.SHIPPING) {
+                releaseReservations(items);
+            }
         } else if (target == SubOrderStatus.SHIPPING) {
-            for (OrderItem item : items) {
+            for (OrderItem item : inStockLockOrder(items)) {
                 if (item.getWarehouseId() != null) {
                     inventoryAllocator.shipReserved(item.getWarehouseId(), item.getProductVariantId(), item.getQuantity(),
                             order.getId(), user.id(), "Xuất kho giao đơn " + order.getOrderNumber());
@@ -637,6 +645,11 @@ public class OrderService {
         }
         recomputeOrderStatus(order);
         String storeName = supplierAccess.storeNames(List.of(subOrder.getSupplierId())).get(subOrder.getSupplierId());
+        boolean cancelledByPlatform = target == SubOrderStatus.CANCELLED && user.isAdmin();
+        if (cancelledByPlatform) {
+            notifications.toShop(subOrder.getSupplierId(), "Sàn đã hủy đơn " + order.getOrderNumber()
+                    + (current == SubOrderStatus.SHIPPING ? ". Hàng về tới nơi thì nhập lại kho." : ", đừng giao hàng."));
+        }
         String news = switch (target) {
             case SHIPPING -> " đang giao đơn ";
             case DELIVERED -> " đã giao đơn ";
@@ -644,7 +657,9 @@ public class OrderService {
             default -> null;
         };
         if (news != null) {
-            notifications.toCustomer(order.getUserId(), storeName + news + order.getOrderNumber() + "."
+            notifications.toCustomer(order.getUserId(), cancelledByPlatform
+                    ? "Sàn đã hủy phần hàng của " + storeName + " trong đơn " + order.getOrderNumber() + "."
+                    : storeName + news + order.getOrderNumber() + "."
                     + (target == SubOrderStatus.DELIVERED ? " Kiểm tra ngay, cá chết phải báo trong thời hạn khiếu nại." : ""));
         }
         log.info("Đơn con {} ({}) chuyển {} -> {} bởi {}", subOrderId, order.getOrderNumber(), current, target, user.id());
@@ -702,7 +717,8 @@ public class OrderService {
         } else if (active.stream().anyMatch(s -> s == SubOrderStatus.CONFIRMED || s == SubOrderStatus.PACKING)) {
             next = OrderStatus.PROCESSING;
         } else {
-            next = order.getStatus();
+            // Mọi shop còn lại đều chưa xác nhận: không giữ SHIPPED/PROCESSING của phần vừa bị hủy
+            next = order.getPaymentStatus() == PaymentStatus.SUCCESS ? OrderStatus.PAID : OrderStatus.PENDING_PAYMENT;
         }
         order.setStatus(next);
         // COD: tiền được thu khi giao, nên giao xong toàn bộ là đã thanh toán
@@ -712,8 +728,13 @@ public class OrderService {
         }
     }
 
+    /** Cùng thứ tự khóa kho với checkout. */
+    private static List<OrderItem> inStockLockOrder(List<OrderItem> items) {
+        return items.stream().sorted(Comparator.comparing(OrderItem::getProductVariantId)).toList();
+    }
+
     private void releaseReservations(List<OrderItem> items) {
-        for (OrderItem item : items) {
+        for (OrderItem item : inStockLockOrder(items)) {
             if (item.getWarehouseId() != null) {
                 inventoryAllocator.release(item.getWarehouseId(), item.getProductVariantId(), item.getQuantity());
             }

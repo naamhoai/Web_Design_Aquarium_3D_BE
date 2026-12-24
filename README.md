@@ -78,8 +78,14 @@ log của order-service và để admin đối chiếu tay. Hoàn tiền luôn d
 Đơn chuyển khoản chưa có tiền sau `ORDER_TRANSFER_EXPIRY` (mặc định 24 giờ) sẽ tự hủy và trả hàng về kho.
 Tiền về muộn thì SePay hoặc admin vẫn ghi nhận được, đơn chuyển sang mục cần hoàn tiền.
 
+### Hủy đơn đang đóng gói hoặc đang giao
+Khách và shop không tự hủy được từ lúc đóng gói. Khi shop không giao được (ví dụ cá chết) hoặc khách không nhận hàng,
+admin vào trang Xác nhận thanh toán, nhập mã đơn ở mục "Hủy đơn đang xử lý" rồi hủy phần của shop đó.
+Đơn chuyển khoản đã trả tiền sẽ sang mục cần hoàn. Hủy lúc đang giao **không** tự cộng lại kho, shop nhập lại khi hàng về.
+
 ### Việc cần làm khi triển khai thật
-- Đặt gateway sau reverse proxy HTTPS (nginx/Caddy), bật `RATE_LIMIT_TRUST_XFF=true` nếu proxy thêm `X-Forwarded-For`.
+- Đặt gateway sau reverse proxy HTTPS (nginx/Caddy), cho proxy thêm `X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`)
+  và **bắt buộc** đặt `RATE_LIMIT_TRUST_XFF=true`. Thiếu bước này mọi khách bị tính chung một IP, vài người nhập sai mật khẩu là cả site bị khóa đăng nhập.
 - Đổi mật khẩu PostgreSQL (mật khẩu mặc định cũ từng nằm trong lịch sử git) và dùng `JWT_SECRET` riêng cho từng môi trường.
 - Chạy nhiều instance: chuyển bộ đếm rate-limit / khóa đăng nhập sang Redis.
 

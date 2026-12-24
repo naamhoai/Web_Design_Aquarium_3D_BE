@@ -1,12 +1,13 @@
 """Kiểm thử hồi quy bảo mật & nghiệp vụ end-to-end cho backend AquaRealm.
 
-CHỈ CHẠY TRÊN DATABASE THỬ NGHIỆM (tạo từ database/01 -> 02 -> 03): script tạo tài khoản,
+CHỈ CHẠY TRÊN DATABASE THỬ NGHIỆM (tạo từ database/01 -> 02 -> 03 -> 04): script tạo tài khoản,
 đặt/hủy đơn, duyệt nhà cung cấp, nhập kho... và cố tình khóa tài khoản / chạm rate-limit.
 
 Cách chạy (Python 3.9+, không cần thư viện ngoài), khi 7 service + gateway đang chạy:
     python tests/security_smoke_test.py
 Tùy chỉnh địa chỉ: AQ_GATEWAY_URL, AQ_IDENTITY_URL, AQ_FRONTEND_ORIGIN.
 Đặt SEPAY_WEBHOOK_SECRET giống order-service để kiểm tra cả phần tự xác nhận chuyển khoản.
+Chạy gateway và script cùng với RATE_LIMIT_TRUST_XFF=true để kiểm tra IP khách sau reverse proxy.
 Lưu ý: bước cuối (H9) làm IP hiện tại bị giới hạn tần suất ~60 giây.
 """
 import hashlib
@@ -17,6 +18,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 GW = os.environ.get("AQ_GATEWAY_URL", "http://127.0.0.1:8080/api/v1")
 IDENTITY = os.environ.get("AQ_IDENTITY_URL", "http://127.0.0.1:8081/api/v1")
@@ -294,6 +296,51 @@ s, _, p = call("POST", f"/orders/{multi['id']}/confirm-refund", token=admin_toke
 check("D24 partial refund keeps the order paid", s == 200 and p["data"]["paymentStatus"] == "SUCCESS" and float(p["data"]["refundDue"]) == 0, (s, msg(p)))
 s, _, p = call("POST", f"/orders/{multi['id']}/confirm-refund", token=admin_token, body={"amount": due})
 check("D25 cannot refund twice", s == 409, (s, msg(p)))
+
+# Admin hủy đơn đã đóng gói / đang giao
+stand_variant = next(i["defaultVariantId"] for i in items if i["sku"] == "CFG-STAND-WOOD")
+
+
+def move(sub, status, token):
+    return call("PATCH", f"/sub-orders/{sub['id']}/status", token=token, body={"status": status})[0]
+
+
+stand_before = stock(stand_variant)
+packed = transfer_order("CFG-STAND-WOOD", "CFG-FISH-NEON")
+call("POST", f"/orders/{packed['id']}/confirm-payment", token=admin_token, body={"transactionCode": bank_ref + "-6"})
+stand_sub = next(so for so in packed["subOrders"] if so["items"][0]["sku"] == "CFG-STAND-WOOD")
+due = float(stand_sub["subtotal"]) + float(stand_sub["shippingFee"])
+owner = hn_token if stand_sub["storeName"].startswith("AquaArt") else hcm_token
+for st in ("CONFIRMED", "PACKING"):
+    move(stand_sub, st, owner)
+check("D31 shop cannot cancel while packing", move(stand_sub, "CANCELLED", owner) == 409)
+check("D32 admin cancels while packing", move(stand_sub, "CANCELLED", admin_token) == 200)
+p = call("GET", f"/orders/{packed['id']}", token=cust_token)[2]["data"]
+check("D33 paid part becomes refundable, order goes back to PAID", float(p["refundDue"]) == due and p["status"] == "PAID", (p["refundDue"], due, p["status"]))
+stand_after = stock(stand_variant)
+check("D34 reservation released, stock unchanged", all(stand_after[k] == stand_before[k] for k in ("totalStock", "totalReserved")), stand_after)
+call("POST", f"/orders/{packed['id']}/cancel", token=cust_token)
+
+s, _, p = call("POST", "/orders/checkout", token=cust_token, body={"items": [{"sku": "CFG-STAND-WOOD", "quantity": 1}], "paymentMethod": "COD", "shippingAddress": address})
+refused, stand_sub = p["data"], p["data"]["subOrders"][0]
+for st in ("CONFIRMED", "PACKING", "SHIPPING"):
+    move(stand_sub, st, owner)
+check("D35 shop cannot cancel while shipping", move(stand_sub, "CANCELLED", owner) == 409)
+check("D36 admin cancels a refused COD parcel", move(stand_sub, "CANCELLED", admin_token) == 200)
+p = call("GET", f"/orders/{refused['id']}", token=cust_token)[2]["data"]
+check("D37 refused COD order is cancelled and not paid", (p["status"], p["paymentStatus"]) == ("CANCELLED", "PENDING"), (p["status"], p["paymentStatus"]))
+stand_after = stock(stand_variant)
+check("D38 shipped goods are not put back automatically",
+      stand_after["totalStock"] == stand_before["totalStock"] - 1 and stand_after["totalReserved"] == stand_before["totalReserved"], stand_after)
+
+# Nhiều đơn trùng món nhưng ngược thứ tự, đặt rồi hủy cùng lúc
+fish = [{"sku": sku, "quantity": 1} for sku in ("CFG-FISH-NEON", "CFG-FISH-ANGEL", "CFG-FISH-CLOWN", "CFG-FISH-DISCUS")]
+with ThreadPoolExecutor(8) as pool:
+    placed = list(pool.map(lambda i: call("POST", "/orders/checkout", token=cust_token, body={
+        "items": fish if i % 2 else fish[::-1], "paymentMethod": "COD", "shippingAddress": address}), range(16)))
+    check("D39 concurrent orders with reversed items do not deadlock", all(r[0] == 201 for r in placed), [r[0] for r in placed])
+    cancelled = list(pool.map(lambda r: call("POST", f"/orders/{r[2]['data']['id']}/cancel", token=cust_token)[0], [r for r in placed if r[0] == 201]))
+    check("D40 concurrent cancels do not deadlock", all(c == 200 for c in cancelled), cancelled)
 
 sepay_secret = os.environ.get("SEPAY_WEBHOOK_SECRET", "")
 
@@ -641,6 +688,19 @@ s, _, p = call("GET", "/orders/notifications", token=hn_token)
 check("J16 other shop does not see them", s == 200 and not any(j_order["orderNumber"] in n["message"] for n in p["data"]), s)
 s, _, p = call("GET", "/orders/notifications")
 check("J17 notifications require login", s == 401, s)
+
+if os.environ.get("RATE_LIMIT_TRUST_XFF") != "true":
+    print("SKIP  H10-H11 IP sau reverse proxy (chưa đặt RATE_LIMIT_TRUST_XFF=true)")
+else:
+    def login_from(ip, email, password):
+        return call("POST", "/auth/login", body={"email": email, "password": password}, headers={"X-Forwarded-For": ip})[0]
+
+    for i in range(21):
+        login_from(f"203.0.113.{i}", f"nobody{i}@example.com", "wrong")
+    check("H10 failed logins from many clients do not lock everyone out", login_from("198.51.100.7", "supplier_hcm@aquarium3d.vn", PW) == 200)
+    for i in range(20):
+        login_from(f"192.0.2.{i}, 198.51.100.9", f"spoof{i}@example.com", "wrong")
+    check("H11 forged X-Forwarded-For does not hide the real client", login_from("192.0.2.99, 198.51.100.9", "supplier_hcm@aquarium3d.vn", PW) == 429)
 
 # Gateway rate limit on auth endpoints (last: it throttles this IP for up to 60s)
 codes, retry, body_code = [], None, None

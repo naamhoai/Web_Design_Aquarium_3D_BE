@@ -30,6 +30,7 @@ $psql = "C:\Program Files\PostgreSQL\18\bin\psql.exe"
 & $psql -U postgres -h localhost -p 5432 -d aquarium_db -v ON_ERROR_STOP=1 -f "01_schema.sql"
 & $psql -U postgres -h localhost -p 5432 -d aquarium_db -v ON_ERROR_STOP=1 -f "02_seed_data.sql"
 & $psql -U postgres -h localhost -p 5432 -d aquarium_db -v ON_ERROR_STOP=1 -f "03_security_and_configurator.sql"
+& $psql -U postgres -h localhost -p 5432 -d aquarium_db -v ON_ERROR_STOP=1 -f "04_after_sales.sql"
 ```
 
 ## 3. Nâng cấp DB đã tạo từ phiên bản trước
@@ -38,6 +39,7 @@ Chỉ cần chạy:
 
 ```powershell
 & $psql -U postgres -h localhost -p 5432 -d aquarium_db -v ON_ERROR_STOP=1 -f "03_security_and_configurator.sql"
+& $psql -U postgres -h localhost -p 5432 -d aquarium_db -v ON_ERROR_STOP=1 -f "04_after_sales.sql"
 ```
 
 ## 4. Dùng pgAdmin / DBeaver
@@ -46,4 +48,4 @@ Kết nối `aquarium_db`, mở và chạy (Execute) lần lượt `01_schema.sq
 
 ## 5. Docker
 
-`docker compose up -d postgres` (trong thư mục `Web_Design_Aquarium_3D_BE`) tự chạy cả 3 file khi tạo volume lần đầu.
+`docker compose up -d postgres` (trong thư mục `Web_Design_Aquarium_3D_BE`) tự chạy cả 4 file khi tạo volume lần đầu.
